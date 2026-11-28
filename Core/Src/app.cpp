@@ -63,7 +63,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 		motor_speed = (motor_speed_raw > 0) ? (uint32_t) motor_speed_raw : 0u;
 		motor_speed_tick = HAL_GetTick();
 	} else if (rx_header.StdId == CAN_ID_RX_BMS_LIMITS) {
-		bms_limits_feed(rx_data, static_cast<float>(rx_header.DLC), HAL_GetTick());
+		bms_limits_feed(rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
 	} else if (rx_header.StdId == LC_AIM_WHEEL_SPEED_CAN_ID) {
 		uint16_t fl_speed = rx_data[1] << 8 | rx_data[0];
 		lc_feed_wheel_speed(fl_speed);
@@ -88,53 +88,25 @@ void HAL_TIM_PeriodElapsedCallback_Impl(TIM_HandleTypeDef *htim) {
 	}
 }
 
+static void add_can_filter(CAN_HandleTypeDef* hcan, uint32_t bank, uint16_t id) {
+    CAN_FilterTypeDef f{};
+    f.FilterActivation     = CAN_FILTER_ENABLE;
+    f.FilterBank           = bank;
+    f.FilterFIFOAssignment = CAN_RX_FIFO0;
+    f.FilterIdHigh         = id << 5u;
+    f.FilterMaskIdHigh     = CAN_STID_MASK_HIGH;
+    f.FilterMaskIdLow      = CAN_STID_MASK_LOW;
+    f.FilterMode           = CAN_FILTERMODE_IDMASK;
+    f.FilterScale          = CAN_FILTERSCALE_32BIT;
+    HAL_CAN_ConfigFilter(hcan, &f);
+}
+
 void configure_can(CAN_HandleTypeDef* hcan) {
     /* Bank 1 held 0x0B1 (dynamic torque limit); nothing decodes it. */
-	CAN_FilterTypeDef canfilterconfig;
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 2; /* Inverter state */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = CAN_ID_RX_INVERTER_STATE << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 3; /* Motor speed */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = CAN_ID_RX_MOTOR_SPEED << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 4; /* BMS power limits */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = CAN_ID_RX_BMS_LIMITS << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 6; /* Front wheel speed */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = LC_AIM_WHEEL_SPEED_CAN_ID << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
+    add_can_filter(hcan, 2, CAN_ID_RX_INVERTER_STATE);
+    add_can_filter(hcan, 3, CAN_ID_RX_MOTOR_SPEED);
+    add_can_filter(hcan, 4, CAN_ID_RX_BMS_LIMITS);
+    add_can_filter(hcan, 6, LC_AIM_WHEEL_SPEED_CAN_ID);
 
 	HAL_CAN_Start(hcan);
 
@@ -310,7 +282,7 @@ void update_version(uint32_t loop_tick) {
 
 void send_debug_controls(
     const control_data_t* controls,
-    bool rtd_timeout,
+    uint16_t rtd_timeout,
     bool inverter_lockout,
     bool inverter_enabled,
     bool bse_error,
@@ -376,10 +348,6 @@ void send_debug_regen() {
 
 void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 	int32_t torque_request = 0;
-	
-	last_loop_tick = HAL_GetTick();
-	version_tick = last_loop_tick - VERSION_TX_MS;
-	bps_tick = last_loop_tick;
 
     can_tx_pump();
 
