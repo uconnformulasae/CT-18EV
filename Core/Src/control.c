@@ -81,6 +81,15 @@ uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms)
     return tripped;
 }
 
+uint8_t control_any_faults(const control_data_t* controls, uint8_t bse_error) {
+    return 
+        controls->throttle.tps1_oor || 
+        controls->throttle.tps2_oor|| 
+        controls->throttle.tps_disagree || 
+        bse_error || 
+        controls->brakes.bps_oor;
+}
+
 float control_torque_map(float tps)
 {
     return (fmaxf(TMAP_DRIVE_START, fminf(tps, TMAP_DEADBAND_HIGH)) - TMAP_DRIVE_START) *

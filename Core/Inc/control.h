@@ -66,6 +66,9 @@ uint8_t control_bse(control_t *c, uint8_t brake, float tps);
 /* Returns 1 once a fault has persisted past DISABLE_DEBOUNCE_MS, starts tripped */
 uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms);
 
+/* Returns 1 for any OOR, TPS disagreement, BSE */
+uint8_t control_any_faults(const control_data_t* controls, uint8_t bse);
+
 /* TPS to 0..1 across the drive range */
 float control_torque_map(float tps);
 
