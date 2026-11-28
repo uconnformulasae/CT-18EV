@@ -16,24 +16,54 @@ extern "C" {
 
 #include <algorithm>
 
-volatile uint32_t motor_speed = 0;
-volatile uint32_t motor_speed_tick = 0;
-volatile uint8_t inverter_enabled = 0;
-volatile uint8_t inverter_lockout = 1;
-volatile uint8_t control_ready = 0;
-volatile uint8_t print_ready = 0;
-volatile bool ready_to_drive = 0;
-volatile uint16_t rtd_timeout = RTD_TIMEOUT_INIT;
-volatile uint8_t rtd_buzzer_counter = 0;
-
-volatile uint8_t inv_message = 0;
-volatile uint16_t ext_frame_count = 0;
-
-/* Worst control loop period (ms) */
-volatile uint32_t loop_dt_max_ms = 0;
-
 static uint8_t lc_was_enabled = 0;
 static control_t ctrl;
+
+// written in ISRs, read in app_step
+struct isr_state_t {  
+    volatile uint32_t motor_speed = 0;
+    volatile uint32_t motor_speed_tick = 0;
+
+    volatile uint8_t inverter_enabled = 0;
+    volatile uint8_t inverter_lockout = 1;
+
+    volatile uint32_t control_ticks = 0;
+    volatile uint32_t print_ticks = 0;
+
+    volatile uint32_t rtd_buzzer_counter = 0;
+    volatile uint32_t last_ready_pin_ms = 0;
+};
+
+// bookkeeping for loop only, doesn't need volatile
+struct app_state_t {
+    uint32_t seen_control = 0;
+    uint32_t seen_print = 0;
+
+    uint32_t buzzer_start_ms = 0;
+
+    bool ready_to_drive = 0;
+
+    /* Worst control loop period (ms) */
+    uint32_t loop_dt_max_ms = 0;
+};
+
+static inline uint32_t crit_enter(void)
+{
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();
+    return pm;
+}
+
+static inline void crit_exit(uint32_t s)
+{
+    __set_PRIMASK(s);
+}
+
+static isr_state_t isr_state{};
+static app_state_t app_state{};
+
+constexpr uint32_t RTD_BUZZER_MS = 20 * RTD_BUZZER_TICKS;
+constexpr uint32_t RTD_TIMEOUT_MS = 20 * RTD_TIMEOUT_TICKS;
 
 void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
     CAN_RxHeaderTypeDef rx_header;
@@ -45,25 +75,25 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 	}
 
 	if (rx_header.IDE != CAN_ID_STD) {
-		ext_frame_count += 1;
+		//ext_frame_count += 1; // not used anywhere?
 		return;
 	}
 
 	if (rx_header.StdId == CAN_ID_RX_INVERTER_STATE) {
-		inverter_enabled = rx_data[6] & 0x01;
-		inverter_lockout = (rx_data[6] >> 7) & 0x01;
+		isr_state.inverter_enabled = rx_data[6] & 0x01;
+		isr_state.inverter_lockout = (rx_data[6] >> 7) & 0x01;
 		uint8_t ready_pin_state = (rx_data[3] >> 1) & 0x01;
-		inv_message = rx_data[6];
+		//inv_message = rx_data[6]; // not used anywhere?
 		if (ready_pin_state) {
-			rtd_timeout = 0;
+			isr_state.last_ready_pin_ms = HAL_GetTick();
 		}
 	} else if (rx_header.StdId == CAN_ID_RX_MOTOR_SPEED) {
 		int16_t motor_speed_raw = (int16_t) (uint16_t) (rx_data[3] << 8
 				| rx_data[2]);
-		motor_speed = (motor_speed_raw > 0) ? (uint32_t) motor_speed_raw : 0u;
-		motor_speed_tick = HAL_GetTick();
+		isr_state.motor_speed = (motor_speed_raw > 0) ? (uint32_t) motor_speed_raw : 0u;
+		isr_state.motor_speed_tick = HAL_GetTick();
 	} else if (rx_header.StdId == CAN_ID_RX_BMS_LIMITS) {
-		bms_limits_feed(rx_data, static_cast<float>(rx_header.DLC), HAL_GetTick());
+		bms_limits_feed(rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
 	} else if (rx_header.StdId == LC_AIM_WHEEL_SPEED_CAN_ID) {
 		uint16_t fl_speed = rx_data[1] << 8 | rx_data[0];
 		lc_feed_wheel_speed(fl_speed);
@@ -72,69 +102,31 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 
 void HAL_TIM_PeriodElapsedCallback_Impl(TIM_HandleTypeDef *htim) {
 	if (htim->Instance == TIM2) {
-		control_ready = 1;
+		isr_state.control_ticks += 1;
 	} else if (htim->Instance == TIM3) {
-		print_ready = 1;
-		if (ready_to_drive && rtd_buzzer_counter < RTD_BUZZER_COUNTER_MAX) {
-			rtd_buzzer_counter += 1;
-		}
-		rtd_timeout += 1;
-        
-        // copy once to prevent torn reads
-        const uint16_t rtd_timeout_copy = rtd_timeout;
-
-        // note: should probably use constexpr instead of DEFINEs
-		rtd_timeout = std::min(rtd_timeout_copy, static_cast<uint16_t>(RTD_TIMEOUT_MAX));
+		isr_state.print_ticks += 1;
 	}
+}
+
+static void add_can_filter(CAN_HandleTypeDef* hcan, uint32_t bank, uint32_t id) {
+    CAN_FilterTypeDef f{};
+    f.FilterActivation     = CAN_FILTER_ENABLE;
+    f.FilterBank           = bank;
+    f.FilterFIFOAssignment = CAN_RX_FIFO0;
+    f.FilterIdHigh         = id << 5u;
+    f.FilterMaskIdHigh     = CAN_STID_MASK_HIGH;
+    f.FilterMaskIdLow      = CAN_STID_MASK_LOW;
+    f.FilterMode           = CAN_FILTERMODE_IDMASK;
+    f.FilterScale          = CAN_FILTERSCALE_32BIT;
+    HAL_CAN_ConfigFilter(hcan, &f);
 }
 
 void configure_can(CAN_HandleTypeDef* hcan) {
     /* Bank 1 held 0x0B1 (dynamic torque limit); nothing decodes it. */
-	CAN_FilterTypeDef canfilterconfig;
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 2; /* Inverter state */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = CAN_ID_RX_INVERTER_STATE << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 3; /* Motor speed */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = CAN_ID_RX_MOTOR_SPEED << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 4; /* BMS power limits */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = CAN_ID_RX_BMS_LIMITS << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
-
-	canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
-	canfilterconfig.FilterBank = 6; /* Front wheel speed */
-	canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-	canfilterconfig.FilterIdHigh = LC_AIM_WHEEL_SPEED_CAN_ID << 5;
-	canfilterconfig.FilterIdLow = 0;
-	canfilterconfig.FilterMaskIdHigh = CAN_STID_MASK_HIGH;
-	canfilterconfig.FilterMaskIdLow = CAN_STID_MASK_LOW;
-	canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
-	canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
-	HAL_CAN_ConfigFilter(hcan, &canfilterconfig);
+    add_can_filter(hcan, 2, CAN_ID_RX_INVERTER_STATE);
+    add_can_filter(hcan, 3, CAN_ID_RX_MOTOR_SPEED);
+    add_can_filter(hcan, 4, CAN_ID_RX_BMS_LIMITS);
+    add_can_filter(hcan, 6, LC_AIM_WHEEL_SPEED_CAN_ID);
 
 	HAL_CAN_Start(hcan);
 
@@ -192,7 +184,7 @@ control_data_t controls_update() {
     return controls;
 }
 
-bool rtd_update(const control_data_t& controls, uint32_t loop_dt_ms) {
+bool rtd_update(const control_data_t& controls, uint32_t last_ready_pin_ms, uint32_t loop_tick, uint32_t loop_dt_ms) {
     uint8_t rtd_raw = (
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
@@ -205,24 +197,25 @@ bool rtd_update(const control_data_t& controls, uint32_t loop_dt_ms) {
         rtd = true;
     }
 
-    rtd &= rtd_timeout < RTD_TIMEOUT_TICKS;
+    rtd &= loop_tick - last_ready_pin_ms < RTD_TIMEOUT_MS;
+    bool rtd_rising = rtd && !app_state.ready_to_drive;
+
+    if (rtd_rising) {
+        app_state.buzzer_start_ms = HAL_GetTick();
+    }
 
     HAL_GPIO_WritePin(
         PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, rtd ? GPIO_PIN_SET : GPIO_PIN_RESET
     );
 
-    if (ready_to_drive == 0) {
-        rtd_buzzer_counter = 0;
+    if (loop_tick - app_state.buzzer_start_ms < RTD_BUZZER_MS) {
+        HAL_GPIO_WritePin(
+            PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_SET
+        );
     } else {
-        if (rtd_buzzer_counter < RTD_BUZZER_TICKS) {
-            HAL_GPIO_WritePin(
-                PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_SET
-            );
-        } else {
-            HAL_GPIO_WritePin(
-                PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_RESET
-            );
-        }
+        HAL_GPIO_WritePin(
+            PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_RESET
+        );
     }
 
     return rtd;
@@ -231,6 +224,7 @@ bool rtd_update(const control_data_t& controls, uint32_t loop_dt_ms) {
 int32_t compute_torque(
     bms_limits_t* lim,
     const control_data_t* controls, 
+    uint32_t motor_speed,
     bool should_disable_inverter,
     bool any_faults,
     uint32_t loop_tick, 
@@ -268,7 +262,7 @@ int32_t compute_torque(
     return torque_request;
 }
 
-void update_inverter(int32_t torque_request, bool should_disable_inverter) {
+void update_inverter(int32_t torque_request, bool inverter_lockout, bool should_disable_inverter) {
     uint8_t tx_data[8];
 
     control_pack_inverter(
@@ -310,7 +304,7 @@ void update_version(uint32_t loop_tick) {
 
 void send_debug_controls(
     const control_data_t* controls,
-    bool rtd_timeout,
+    uint16_t rtd_timeout,
     bool inverter_lockout,
     bool inverter_enabled,
     bool bse_error,
@@ -341,21 +335,18 @@ void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
     can_tx_send(CAN_ID_TX_RTD, tx_data, 2);
 }
 
-void send_debug_loop() {
+void send_debug_loop(uint32_t loop_dt_max_ms) {
     uint8_t tx_data[8];
 
     for (uint32_t i = 0; i < 7; i++) {
         tx_data[i] = 0;
     }
 
-    // copy once to prevent torn reads
-    const uint32_t loop_dt_max_ms_copy=loop_dt_max_ms;
-    tx_data[7] = static_cast<uint8_t>(std::min(loop_dt_max_ms_copy, static_cast<uint32_t>(255)));
-    
+    tx_data[7] = static_cast<uint8_t>(std::min(loop_dt_max_ms, static_cast<uint32_t>(255)));    
     can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
 }
 
-void send_debug_limits(const bms_limits_t* lim) {
+void send_debug_limits(const bms_limits_t* lim, uint32_t motor_speed) {
     uint8_t tx_data[8];
 
     control_pack_limits(
@@ -375,73 +366,74 @@ void send_debug_regen() {
 }
 
 void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
+    uint32_t pm = crit_enter();
+    const isr_state_t isr_state_snapshot = isr_state;
+    crit_exit(pm);
+
 	int32_t torque_request = 0;
-	
-	last_loop_tick = HAL_GetTick();
-	version_tick = last_loop_tick - VERSION_TX_MS;
-	bps_tick = last_loop_tick;
 
     can_tx_pump();
 
-    if (!control_ready) {
+    if (isr_state_snapshot.control_ticks == app_state.seen_control) {
         return;
     }
 
-    control_ready = 0;
+    app_state.seen_control = isr_state_snapshot.control_ticks;
 
     const uint32_t loop_tick = HAL_GetTick();
     const uint32_t loop_dt_ms = loop_tick - last_loop_tick;
     last_loop_tick = loop_tick;
 
-    if (loop_dt_ms > loop_dt_max_ms) {
-        loop_dt_max_ms = loop_dt_ms;
+    if (loop_dt_ms > app_state.loop_dt_max_ms) {
+        app_state.loop_dt_max_ms = loop_dt_ms;
     }
 
     const control_data_t controls = controls_update();
-    ready_to_drive = rtd_update(controls, loop_dt_ms);
+    app_state.ready_to_drive = rtd_update(controls, isr_state_snapshot.last_ready_pin_ms, loop_tick, loop_dt_ms);
     const bool bse_error = control_bse(&ctrl, controls.brakes.brake_pressed, controls.throttle.tps);
     const uint8_t any_faults = control_any_faults(&controls, bse_error);
-    const bool should_disable_inverter = control_fault_debounce(&ctrl, any_faults, loop_dt_ms) || !ready_to_drive;
+    const bool should_disable_inverter = control_fault_debounce(&ctrl, any_faults, loop_dt_ms) || !app_state.ready_to_drive;
     bms_limits_t lim = bms_limits_get(loop_tick);
 
     torque_request = compute_torque(
         &lim,
         &controls,
+        isr_state_snapshot.motor_speed,
         should_disable_inverter,
         any_faults,
         loop_tick,
         loop_dt_ms
     );
 
-    update_inverter(torque_request, should_disable_inverter);
+    update_inverter(torque_request, isr_state_snapshot.inverter_lockout, should_disable_inverter);
     update_brakes(&controls, loop_tick);
     update_version(loop_tick);
 
-    if (print_ready) {
+    if (isr_state_snapshot.print_ticks != app_state.seen_print) {
         send_debug_controls(
             &controls, 
-            rtd_timeout, 
-            inverter_lockout, 
-            inverter_enabled, 
+            loop_tick - isr_state_snapshot.last_ready_pin_ms > RTD_TIMEOUT_MS, 
+            isr_state_snapshot.inverter_lockout, 
+            isr_state_snapshot.inverter_enabled, 
             bse_error, 
-            ready_to_drive, 
+            app_state.ready_to_drive, 
             should_disable_inverter
         );
 
         send_debug_rtd(
-            ready_to_drive,
+            app_state.ready_to_drive,
             reset_cause
         );
 
-        send_debug_loop();
+        send_debug_loop(app_state.loop_dt_max_ms);
 
-        send_debug_limits(&lim);
+        send_debug_limits(&lim, isr_state_snapshot.motor_speed);
 
         #if REGEN_ENABLE
         send_debug_regen();
         #endif
 
-        print_ready = 0;
+        app_state.seen_print = isr_state_snapshot.print_ticks;
     }
 
     /* Only a finished control step feeds the dog */
