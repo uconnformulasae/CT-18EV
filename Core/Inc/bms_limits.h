@@ -24,6 +24,6 @@ void bms_limits_init(void);
 void bms_limits_feed(const uint8_t d[8], uint8_t dlc, uint32_t tick);
 
 /* Copy under a critical section. */
-void bms_limits_get(uint32_t tick, bms_limits_t *out);
+bms_limits_t bms_limits_get(uint32_t tick);
 
 #endif /* BMS_LIMITS_H */

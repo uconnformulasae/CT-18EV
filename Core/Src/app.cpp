@@ -285,7 +285,7 @@ void update_inverter(int32_t torque_request, bool should_disable_inverter) {
 }
 
 void update_brakes(const control_data_t* controls, uint32_t loop_tick) {
-    uint8_t tx_data[8];
+    uint8_t tx_data[CAN_BPS_DLC];
     if (loop_tick - bps_tick >= BPS_TX_MS) {
         control_pack_bps(
             tx_data, 
@@ -300,7 +300,7 @@ void update_brakes(const control_data_t* controls, uint32_t loop_tick) {
 }
 
 void update_version(uint32_t loop_tick) {
-    uint8_t tx_data[8];
+    uint8_t tx_data[VERSION_DLC];
     if (loop_tick - version_tick >= VERSION_TX_MS) {
         version_pack(tx_data);
         can_tx_send(VERSION_CAN_ID, tx_data, VERSION_DLC);
@@ -308,12 +308,73 @@ void update_version(uint32_t loop_tick) {
     }
 }
 
-void print_debug() {
+void send_debug_controls(
+    const control_data_t* controls,
+    bool rtd_timeout,
+    bool inverter_lockout,
+    bool inverter_enabled,
+    bool bse_error,
+    bool ready_to_drive,
+    bool should_disable_inverter
+) {
+    uint8_t tx_data[8];
 
+    control_pack_debug(
+        tx_data, 
+        controls, 
+        rtd_timeout, 
+        inverter_lockout, 
+        inverter_enabled, 
+        bse_error, 
+        ready_to_drive, 
+        should_disable_inverter
+    );
+
+    can_tx_send(CAN_ID_TX_DEBUG, tx_data, 8);
+}
+
+void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
+    uint8_t tx_data[2];
+    tx_data[0] = (ready_to_drive) & 0x01;
+    tx_data[1] = reset_cause;
+
+    can_tx_send(CAN_ID_TX_RTD, tx_data, 2);
+}
+
+void send_debug_loop() {
+    uint8_t tx_data[8];
+
+    for (uint32_t i = 0; i < 7; i++) {
+        tx_data[i] = 0;
+    }
+
+    // copy once to prevent torn reads
+    const uint32_t loop_dt_max_ms_copy=loop_dt_max_ms;
+    tx_data[7] = static_cast<uint8_t>(std::min(loop_dt_max_ms_copy, static_cast<uint32_t>(255)));
+    
+    can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
+}
+
+void send_debug_limits(const bms_limits_t* lim) {
+    uint8_t tx_data[8];
+
+    control_pack_limits(
+        tx_data,
+        control_torque_limit(1.0f, motor_speed, lim->dpl_w),
+        static_cast<int32_t>(10.0f * regen_get_debug()->max_nm), 
+        lim
+    );
+
+    can_tx_send(CAN_ID_TX_LIMITS, tx_data, 8);
+}
+
+void send_debug_regen() {
+    uint8_t tx_data[REGEN_DEBUG_DLC];
+    regen_pack_debug(tx_data);
+    can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
 void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
-    uint8_t tx_data[8];
 	int32_t torque_request = 0;
 	
 	last_loop_tick = HAL_GetTick();
@@ -341,9 +402,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     const bool bse_error = control_bse(&ctrl, controls.brakes.brake_pressed, controls.throttle.tps);
     const uint8_t any_faults = control_any_faults(&controls, bse_error);
     const bool should_disable_inverter = control_fault_debounce(&ctrl, any_faults, loop_dt_ms) || !ready_to_drive;
-
-    bms_limits_t lim;
-    bms_limits_get(loop_tick, &lim);
+    bms_limits_t lim = bms_limits_get(loop_tick);
 
     torque_request = compute_torque(
         &lim,
@@ -359,8 +418,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     update_version(loop_tick);
 
     if (print_ready) {
-        control_pack_debug(
-            tx_data, 
+        send_debug_controls(
             &controls, 
             rtd_timeout, 
             inverter_lockout, 
@@ -370,31 +428,17 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
             should_disable_inverter
         );
 
-        can_tx_send(CAN_ID_TX_DEBUG, tx_data, 8);
+        send_debug_rtd(
+            ready_to_drive,
+            reset_cause
+        );
 
-        tx_data[0] = (ready_to_drive) & 0x01;
-        tx_data[1] = reset_cause;
+        send_debug_loop();
 
-        can_tx_send(CAN_ID_TX_RTD, tx_data, 2);
-
-        for (uint32_t i = 0; i < 7; i++) {
-            tx_data[i] = 0;
-        }
-
-        // copy once to prevent torn reads
-        const uint32_t loop_dt_max_ms_copy=loop_dt_max_ms;
-        tx_data[7] = static_cast<uint8_t>(std::min(loop_dt_max_ms_copy, static_cast<uint32_t>(255)));
-        
-        can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
-
-        control_pack_limits(tx_data,
-                control_torque_limit(1.0f, motor_speed, lim.dpl_w),
-                static_cast<int32_t>(10.0f * regen_get_debug()->max_nm), &lim);
-        can_tx_send(CAN_ID_TX_LIMITS, tx_data, 8);
+        send_debug_limits(&lim);
 
         #if REGEN_ENABLE
-        regen_pack_debug(tx_data);
-        can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
+        send_debug_regen();
         #endif
 
         print_ready = 0;
