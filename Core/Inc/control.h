@@ -47,20 +47,6 @@ typedef struct  {
     control_adcs_t adcs;
 } control_data_t;
 
-/* Everything in the 0x555 debug frame */
-typedef struct {
-    uint8_t rtd_timeout;
-    uint32_t bps_adc;
-    uint32_t tps1_adc;
-    uint32_t tps2_adc;
-    control_throttle_t pedals;
-    uint8_t bse;
-    uint8_t ready_to_drive;
-    uint8_t disable;
-    uint8_t inverter_enabled;
-    uint8_t inverter_lockout;
-} control_status_t;
-
 void control_init(control_t *c);
 
 /* Calibrate APPS voltages and check them (T.4.2) */
@@ -79,6 +65,9 @@ uint8_t control_bse(control_t *c, uint8_t brake, float tps);
 
 /* Returns 1 once a fault has persisted past DISABLE_DEBOUNCE_MS, starts tripped */
 uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms);
+
+/* Returns 1 for any OOR, TPS disagreement, BSE */
+uint8_t control_any_faults(const control_data_t* controls, uint8_t bse);
 
 /* TPS to 0..1 across the drive range */
 float control_torque_map(float tps);
