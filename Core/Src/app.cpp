@@ -407,15 +407,14 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
     can_tx_pump();
 
-    uint32_t isr_control_ticks = isr_state.control_ticks;
-
-    if (isr_control_ticks == app.seen_control) {
+    if (isr_state.control_ticks == app.seen_control) {
         return;
     }
 
-    app.seen_control = isr_control_ticks;
-
+    
     const isr_state_t snap = take_isr_snapshot();
+
+    app.seen_control = snap.control_ticks;
 
     const uint32_t loop_tick = HAL_GetTick();
     const uint32_t loop_dt_ms = loop_tick - app.loop.last_loop_tick;
