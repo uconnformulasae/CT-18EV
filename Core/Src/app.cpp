@@ -21,17 +21,17 @@ static control_t ctrl;
 
 // written in ISRs, read in app_step
 struct isr_state_t {  
-    volatile uint32_t motor_speed = 0;
-    volatile uint32_t motor_speed_tick = 0;
+    uint32_t motor_speed = 0;
+    uint32_t motor_speed_tick = 0;
 
-    volatile bool inverter_enabled = 0;
-    volatile bool inverter_lockout = 1;
+    bool inverter_enabled = 0;
+    bool inverter_lockout = 1;
 
-    volatile uint32_t control_ticks = 0;
-    volatile uint32_t print_ticks = 0;
+    uint32_t control_ticks = 0;
+    uint32_t print_ticks = 0;
 
-    volatile bool ready_pin_seen = 0;
-    volatile uint32_t last_ready_pin_ms = 0;
+    bool ready_pin_seen = 0;
+    uint32_t last_ready_pin_ms = 0;
 };
 
 // bookkeeping for loop only, doesn't need volatile
@@ -47,6 +47,10 @@ struct app_state_t {
     uint32_t loop_dt_max_ms = 0;
 };
 
+
+static volatile isr_state_t isr_state{};
+static app_state_t app_state{};
+
 static inline uint32_t crit_enter(void)
 {
     uint32_t pm = __get_PRIMASK();
@@ -59,8 +63,25 @@ static inline void crit_exit(uint32_t s)
     __set_PRIMASK(s);
 }
 
-static isr_state_t isr_state{};
-static app_state_t app_state{};
+static inline isr_state_t take_isr_snapshot() {
+    uint32_t pm = crit_enter();
+    isr_state_t snap{};
+
+    snap.motor_speed = isr_state.motor_speed;
+    snap.motor_speed_tick = isr_state.motor_speed_tick;
+
+    snap.inverter_enabled = isr_state.inverter_enabled;
+    snap.inverter_lockout = isr_state.inverter_lockout;
+
+    snap.control_ticks = isr_state.control_ticks;
+    snap.print_ticks = isr_state.print_ticks;
+
+    snap.ready_pin_seen = isr_state.ready_pin_seen;
+    snap.last_ready_pin_ms = isr_state.last_ready_pin_ms;
+    crit_exit(pm);
+
+    return snap;
+}
 
 void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
     CAN_RxHeaderTypeDef rx_header;
@@ -366,19 +387,17 @@ void send_debug_regen() {
 }
 
 void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
-    uint32_t pm = crit_enter();
-    const isr_state_t isr_state_snapshot = isr_state;
-    crit_exit(pm);
+    const isr_state_t snap = take_isr_snapshot();
 
 	int32_t torque_request = 0;
 
     can_tx_pump();
 
-    if (isr_state_snapshot.control_ticks == app_state.seen_control) {
+    if (snap.control_ticks == app_state.seen_control) {
         return;
     }
 
-    app_state.seen_control = isr_state_snapshot.control_ticks;
+    app_state.seen_control = snap.control_ticks;
 
     const uint32_t loop_tick = HAL_GetTick();
     const uint32_t loop_dt_ms = loop_tick - last_loop_tick;
@@ -388,7 +407,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
         app_state.loop_dt_max_ms = loop_dt_ms;
     }
 
-    const bool ready_pin_fresh = isr_state_snapshot.ready_pin_seen && (loop_tick - isr_state_snapshot.last_ready_pin_ms) < RTD_TIMEOUT_MS;
+    const bool ready_pin_fresh = snap.ready_pin_seen && (loop_tick - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS;
     const control_data_t controls = controls_update();
     app_state.ready_to_drive = rtd_update(controls, ready_pin_fresh, loop_tick, loop_dt_ms);
     const bool bse_error = control_bse(&ctrl, controls.brakes.brake_pressed, controls.throttle.tps);
@@ -399,24 +418,24 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     torque_request = compute_torque(
         &lim,
         &controls,
-        isr_state_snapshot.motor_speed,
+        snap.motor_speed,
         should_disable_inverter,
         any_faults,
-        isr_state_snapshot.motor_speed_tick,
+        snap.motor_speed_tick,
         loop_tick,
         loop_dt_ms
     );
 
-    update_inverter(torque_request, isr_state_snapshot.inverter_lockout, should_disable_inverter);
+    update_inverter(torque_request, snap.inverter_lockout, should_disable_inverter);
     update_brakes(&controls, loop_tick);
     update_version(loop_tick);
 
-    if (isr_state_snapshot.print_ticks != app_state.seen_print) {
+    if (snap.print_ticks != app_state.seen_print) {
         send_debug_controls(
             &controls, 
             !ready_pin_fresh, 
-            isr_state_snapshot.inverter_lockout, 
-            isr_state_snapshot.inverter_enabled, 
+            snap.inverter_lockout, 
+            snap.inverter_enabled, 
             bse_error, 
             app_state.ready_to_drive, 
             should_disable_inverter
@@ -429,13 +448,13 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
         send_debug_loop(app_state.loop_dt_max_ms);
 
-        send_debug_limits(&lim, isr_state_snapshot.motor_speed);
+        send_debug_limits(&lim, snap.motor_speed);
 
         #if REGEN_ENABLE
         send_debug_regen();
         #endif
 
-        app_state.seen_print = isr_state_snapshot.print_ticks;
+        app_state.seen_print = snap.print_ticks;
     }
 
     /* Only a finished control step feeds the dog */
