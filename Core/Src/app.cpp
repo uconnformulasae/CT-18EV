@@ -51,6 +51,19 @@ struct loop_state_t {
 
 };
 
+struct loop_timing_t { 
+    uint32_t tick_ms; 
+    uint32_t dt_ms; 
+};
+
+struct vehicle_status_t {
+    bool ready_pin_fresh;
+    bool ready_to_drive;
+    bool bse_error;
+    bool any_faults;
+    bool should_disable_inverter;
+};
+
 // bookkeeping for loop only, doesn't need volatile
 struct app_state_t {
     uint32_t seen_control = 0;
@@ -196,6 +209,21 @@ void app_start() {
     app.rtd.buzzer_start_ms = app.loop.last_loop_tick - RTD_BUZZER_MS;
 }
 
+static loop_timing_t timing_update(loop_state_t& loop) {
+    const uint32_t loop_tick = HAL_GetTick();
+    const uint32_t loop_dt_ms = loop_tick - loop.last_loop_tick;
+    loop.last_loop_tick = loop_tick;
+
+    if (loop_dt_ms > loop.loop_dt_max_ms) {
+        loop.loop_dt_max_ms = loop_dt_ms;
+    }
+
+    return loop_timing_t {
+        .tick_ms = loop_tick,
+        .dt_ms = loop_dt_ms
+    };
+}
+
 static control_data_t controls_update(control_state_t& control_state) {
     control_data_t controls{};
 
@@ -217,7 +245,7 @@ static control_data_t controls_update(control_state_t& control_state) {
     return controls;
 }
 
-static bool rtd_update(
+static void rtd_update(
     rtd_state_t& rtd_state,
     const control_data_t& controls, 
     bool ready_pin_fresh, 
@@ -257,37 +285,35 @@ static bool rtd_update(
         );
     }
 
-    return rtd;
+    rtd_state.ready_to_drive = rtd;
 }
 
 static int32_t compute_torque(
     bms_limits_t* lim,
-    const control_data_t* controls, 
-    uint32_t motor_speed,
-    bool should_disable_inverter,
-    bool any_faults,
-    uint32_t motor_speed_tick,
-    uint32_t loop_tick, 
-    uint32_t loop_dt_ms
+    const control_data_t& controls, 
+    const vehicle_status_t& status,
+    const isr_state_t& snap,
+    const loop_timing_t& timing,
+    bool launch_control_enable
 ) {
     int32_t torque_request = 0;
 
-    torque_request = control_torque_limit(control_torque_map(controls->throttle.tps),
-            motor_speed, lim->dpl_w);
+    torque_request = control_torque_limit(control_torque_map(controls.throttle.tps),
+            snap.motor_speed, lim->dpl_w);
 
     if constexpr (REGEN_ENABLE) {
-        const bool speed_stale = static_cast<int32_t> (loop_tick - motor_speed_tick)
+        const bool speed_stale = static_cast<int32_t> (timing.tick_ms - snap.motor_speed_tick)
                 > static_cast<int32_t>(MOTOR_SPEED_TIMEOUT_MS);
-        const bool regen_cut = controls->brakes.brake_pressed || any_faults
-                || should_disable_inverter || speed_stale
+        const bool regen_cut = controls.brakes.brake_pressed || status.any_faults
+                || status.should_disable_inverter || speed_stale
                 || launch_control_enable;
-        torque_request = regen_update(torque_request, motor_speed, controls->throttle.tps,
-                lim, regen_cut, loop_dt_ms);
+        torque_request = regen_update(torque_request, snap.motor_speed, controls.throttle.tps,
+                lim, regen_cut, timing.dt_ms);
     }
 
     /* launch control needs rework */
 
-    if (should_disable_inverter) {
+    if (status.should_disable_inverter) {
         torque_request=0;
     }
 
@@ -340,25 +366,21 @@ static void update_version(uint32_t loop_tick) {
 }
 
 static void send_debug_controls(
-    const control_data_t* controls,
-    bool rtd_timeout,
-    bool inverter_lockout,
-    bool inverter_enabled,
-    bool bse_error,
-    bool ready_to_drive,
-    bool should_disable_inverter
+    const control_data_t& controls,
+    const isr_state_t& snap,
+    const vehicle_status_t& status
 ) {
     uint8_t tx_data[8];
 
     control_pack_debug(
         tx_data, 
-        controls, 
-        rtd_timeout, 
-        inverter_lockout, 
-        inverter_enabled, 
-        bse_error, 
-        ready_to_drive, 
-        should_disable_inverter
+        &controls, 
+        !status.ready_pin_fresh, 
+        snap.inverter_lockout, 
+        snap.inverter_enabled, 
+        status.bse_error, 
+        status.ready_to_drive, 
+        status.should_disable_inverter
     );
 
     can_tx_send(CAN_ID_TX_DEBUG, tx_data, 8);
@@ -402,101 +424,96 @@ static void send_debug_regen() {
     can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
-void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
-	int32_t torque_request = 0;
+vehicle_status_t evaluate_status(
+    rtd_state_t& rtd,
+    control_state_t& control,
+    const isr_state_t& snap, 
+    const control_data_t& inputs,
+    const loop_timing_t& timing
+) {
+    const bool ready_pin_fresh = (
+        snap.ready_pin_seen && 
+        (timing.tick_ms - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
+    );
+    
+    rtd_update(
+        rtd, 
+        inputs, 
+        ready_pin_fresh, 
+        timing.tick_ms, 
+        timing.dt_ms
+    );
+    
+    const bool bse_error = control_bse(
+        &control, 
+        inputs.brakes.brake_pressed, 
+        inputs.throttle.tps
+    );
+    
+    const bool any_faults = control_any_faults(
+        &inputs, 
+        bse_error
+    );
 
+    const bool should_disable_inverter = (
+        control_fault_debounce(
+            &control, any_faults, 
+            timing.dt_ms
+        ) 
+        || !app.rtd.ready_to_drive
+    );
+
+    return vehicle_status_t {
+        .ready_pin_fresh = ready_pin_fresh,
+        .ready_to_drive = rtd.ready_to_drive,
+        .bse_error = bse_error,
+        .any_faults = any_faults,
+        .should_disable_inverter = should_disable_inverter
+    };
+}
+
+void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     can_tx_pump();
 
     if (isr_state.control_ticks == app.seen_control) {
         return;
     }
 
-    
     const isr_state_t snap = take_isr_snapshot();
-
     app.seen_control = snap.control_ticks;
 
-    const uint32_t loop_tick = HAL_GetTick();
-    const uint32_t loop_dt_ms = loop_tick - app.loop.last_loop_tick;
-    app.loop.last_loop_tick = loop_tick;
+    const loop_timing_t timing = timing_update(app.loop);
+    const control_data_t inputs = controls_update(app.control);
+    const vehicle_status_t status  = evaluate_status(app.rtd, app.control, snap, inputs, timing);
 
-    if (loop_dt_ms > app.loop.loop_dt_max_ms) {
-        app.loop.loop_dt_max_ms = loop_dt_ms;
-    }
+    bms_limits_t lim = bms_limits_get(timing.tick_ms);
 
-    const bool ready_pin_fresh = (
-        snap.ready_pin_seen && 
-        (loop_tick - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
-    );
-
-    const control_data_t control_inputs = controls_update(
-        app.control
-    );
-    
-    app.rtd.ready_to_drive = rtd_update(
-        app.rtd, 
-        control_inputs, 
-        ready_pin_fresh, 
-        loop_tick, 
-        loop_dt_ms
-    );
-    
-    const bool bse_error = control_bse(
-        &app.control, 
-        control_inputs.brakes.brake_pressed, 
-        control_inputs.throttle.tps
-    );
-    
-    const bool any_faults = control_any_faults(
-        &control_inputs, 
-        bse_error
-    );
-
-    const bool should_disable_inverter = (
-        control_fault_debounce(
-            &app.control, any_faults, 
-            loop_dt_ms
-        ) 
-        || !app.rtd.ready_to_drive
-    );
-
-    bms_limits_t lim = bms_limits_get(loop_tick);
-
-    torque_request = compute_torque(
+    int32_t torque_request = compute_torque(
         &lim,
-        &control_inputs,
-        snap.motor_speed,
-        should_disable_inverter,
-        any_faults,
-        snap.motor_speed_tick,
-        loop_tick,
-        loop_dt_ms
+        inputs,
+        status,
+        snap,
+        timing,
+        launch_control_enable
     );
 
     update_inverter(
-        app.inverter, torque_request, 
+        app.inverter, 
+        torque_request, 
         snap.inverter_lockout, 
-        should_disable_inverter
+        status.should_disable_inverter
     );
 
     update_brakes(
         app.brakes, 
-        &control_inputs, 
-        loop_tick
+        &inputs, 
+        timing.tick_ms
     );
 
-    update_version(loop_tick);
+    update_version(timing.tick_ms);
 
     if (snap.print_ticks != app.seen_print) {
-        send_debug_controls(
-            &control_inputs, 
-            !ready_pin_fresh, 
-            snap.inverter_lockout, 
-            snap.inverter_enabled, 
-            bse_error, 
-            app.rtd.ready_to_drive, 
-            should_disable_inverter
-        );
+        send_debug_controls(inputs, snap, status);
 
         send_debug_rtd(
             app.rtd.ready_to_drive,
