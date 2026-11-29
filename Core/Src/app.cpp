@@ -179,9 +179,9 @@ void app_init(CAN_HandleTypeDef* hcan) {
 	rtd_init();
 	can_tx_init();
 
-    #if REGEN_ENABLE
-    regen_init();
-    #endif
+    if constexpr (REGEN_ENABLE) {
+        regen_init();
+    }
 
     bms_limits_init();
     control_init(&app.control);
@@ -224,7 +224,7 @@ static bool rtd_update(
     uint32_t loop_tick, 
     uint32_t loop_dt_ms
 ) {
-    uint8_t rtd_raw = (
+    bool rtd_raw = (
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
 
@@ -276,9 +276,9 @@ static int32_t compute_torque(
             motor_speed, lim->dpl_w);
 
     if constexpr (REGEN_ENABLE) {
-        const uint8_t speed_stale = (int32_t) (loop_tick - motor_speed_tick)
-                > (int32_t) MOTOR_SPEED_TIMEOUT_MS;
-        const uint8_t regen_cut = controls->brakes.brake_pressed || any_faults
+        const bool speed_stale = static_cast<int32_t> (loop_tick - motor_speed_tick)
+                > static_cast<int32_t>(MOTOR_SPEED_TIMEOUT_MS);
+        const bool regen_cut = controls->brakes.brake_pressed || any_faults
                 || should_disable_inverter || speed_stale
                 || launch_control_enable;
         torque_request = regen_update(torque_request, motor_speed, controls->throttle.tps,
@@ -448,7 +448,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
         control_inputs.throttle.tps
     );
     
-    const uint8_t any_faults = control_any_faults(
+    const bool any_faults = control_any_faults(
         &control_inputs, 
         bse_error
     );
