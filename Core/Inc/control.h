@@ -24,7 +24,7 @@ typedef struct {
     float tps2_avg;
     uint8_t bse;
     uint32_t fault_ms;
-} control_t;
+} control_state_t;
 
 typedef struct {
     float tps1; /* 0..1 */
@@ -47,10 +47,10 @@ typedef struct  {
     control_adcs_t adcs;
 } control_data_t;
 
-void control_init(control_t *c);
+void control_init(control_state_t *c);
 
 /* Calibrate APPS voltages and check them (T.4.2) */
-control_throttle_t control_throttle(control_t *c, float tps1_v, float tps2_v);
+control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v);
 
 control_brakes_t control_brakes(float bps);
 
@@ -61,10 +61,10 @@ uint8_t control_bps_oor(float bps_v);
 float control_bps_psi(float bps_v);
 
 /* Brake + throttle latch (EV.4.7): trips at BSE_TRIP_TPS, clears below BSE_CLEAR_TPS */
-uint8_t control_bse(control_t *c, uint8_t brake, float tps);
+uint8_t control_bse(control_state_t *c, uint8_t brake, float tps);
 
 /* Returns 1 once a fault has persisted past DISABLE_DEBOUNCE_MS, starts tripped */
-uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms);
+uint8_t control_fault_debounce(control_state_t *c, uint8_t fault, uint32_t dt_ms);
 
 /* Returns 1 for any OOR, TPS disagreement, BSE */
 uint8_t control_any_faults(const control_data_t* controls, uint8_t bse);
