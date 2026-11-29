@@ -33,6 +33,10 @@ struct timed_event_t {
         last_ms = now_ms;
         return true;
     }
+
+    bool has_expired(uint32_t now_ms) const { 
+        return now_ms - last_ms >= period_ms; 
+    }
 };
 
 struct rtd_state_t {
@@ -260,12 +264,13 @@ static control_inputs_t read_inputs(control_state_t& control_state) {
     controls.adcs.tps2_adc = adc_tps2();
     controls.adcs.bps_adc = adc_bps();
 
-    const control_throttle_t throttle = control_throttle(&control_state,
+    const control_throttle_t throttle = control_throttle(
+        &control_state,
         static_cast<float>(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
         static_cast<float>(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
     );
 
-    controls.throttle.tps = throttle.tps;
+    controls.throttle = throttle;
 
     controls.brakes.bps = static_cast<float>(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT);
     controls.brakes = control_brakes(controls.brakes.bps);
@@ -282,7 +287,7 @@ static rtd_status_t rtd_compute(
 ) {
     rtd_raw &= controls.brakes.brake_pressed;
     
-    bool ready_to_drive = 0;
+    bool ready_to_drive = rtd.ready_to_drive;
 
     if (rtd_debounce_update(rtd_raw, timing.dt_ms)) {
         ready_to_drive = true;
@@ -320,18 +325,18 @@ static void rtd_update(
     }
 
     HAL_GPIO_WritePin(
-        PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, rtd_status.ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
+        PIN_RTD_LIGHT_PORT, 
+        PIN_RTD_LIGHT, 
+        rtd_status.ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
     );
 
-    if (rtd.buzzer_timer.is_due(timing.tick_ms)) {
-        HAL_GPIO_WritePin(
-            PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_SET
-        );
-    } else {
-        HAL_GPIO_WritePin(
-            PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_RESET
-        );
-    }
+    const bool buzz = rtd_status.ready_to_drive && !rtd.buzzer_timer.has_expired(timing.tick_ms);
+    
+    HAL_GPIO_WritePin(
+        PIN_RTD_BUZZER_PORT, 
+        PIN_RTD_BUZZER, 
+        buzz ? GPIO_PIN_SET : GPIO_PIN_RESET
+    );
 
     rtd.ready_to_drive = rtd_status.ready_to_drive;
 }

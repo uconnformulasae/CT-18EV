@@ -87,8 +87,8 @@ uint8_t control_any_faults(const control_inputs_t* controls, uint8_t bse_error) 
         controls->throttle.tps1_oor || 
         controls->throttle.tps2_oor|| 
         controls->throttle.tps_disagree || 
-        bse_error || 
-        controls->brakes.bps_oor;
+        controls->brakes.bps_oor ||
+        bse_error;
 }
 
 float control_torque_map(float tps)
