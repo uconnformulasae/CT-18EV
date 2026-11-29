@@ -2,7 +2,7 @@
 #include "config.h"
 #include <math.h>
 
-void control_init(control_t *c)
+void control_init(control_state_t *c)
 {
     c->tps1_avg = 0.0f;
     c->tps2_avg = 0.0f;
@@ -22,7 +22,7 @@ static float iir(float *avg, float x)
     return *avg;
 }
 
-control_throttle_t control_throttle(control_t *c, float tps1_v, float tps2_v)
+control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v)
 {
     control_throttle_t p;
 
@@ -58,7 +58,7 @@ float control_bps_psi(float bps_v)
     return calibrate(bps_v, BPS_0PSI_V, BPS_FULL_V) * BPS_FULL_PSI;
 }
 
-uint8_t control_bse(control_t *c, uint8_t brake, float tps)
+uint8_t control_bse(control_state_t *c, uint8_t brake, float tps)
 {
     if (!c->bse) {
         c->bse = brake && tps >= BSE_TRIP_TPS;
@@ -68,7 +68,7 @@ uint8_t control_bse(control_t *c, uint8_t brake, float tps)
     return c->bse;
 }
 
-uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms)
+uint8_t control_fault_debounce(control_state_t *c, uint8_t fault, uint32_t dt_ms)
 {
     /* Checked before counting this step, so trip and clear both lag one step */
     const uint8_t tripped = c->fault_ms > DISABLE_DEBOUNCE_MS;
