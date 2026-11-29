@@ -140,7 +140,7 @@ static void add_can_filter(CAN_HandleTypeDef* hcan, uint32_t bank, uint32_t id) 
     HAL_CAN_ConfigFilter(hcan, &f);
 }
 
-void configure_can(CAN_HandleTypeDef* hcan) {
+static void configure_can(CAN_HandleTypeDef* hcan) {
     /* Bank 1 held 0x0B1 (dynamic torque limit); nothing decodes it. */
     add_can_filter(hcan, 2, CAN_ID_RX_INVERTER_STATE);
     add_can_filter(hcan, 3, CAN_ID_RX_MOTOR_SPEED);
@@ -183,7 +183,7 @@ void app_start() {
     app_state.buzzer_start_ms = last_loop_tick - RTD_BUZZER_MS;
 }
 
-control_data_t controls_update() {
+static control_data_t controls_update() {
     control_data_t controls{};
 
     adc_update();
@@ -204,7 +204,7 @@ control_data_t controls_update() {
     return controls;
 }
 
-bool rtd_update(const control_data_t& controls, bool ready_pin_fresh, uint32_t loop_tick, uint32_t loop_dt_ms) {
+static bool rtd_update(const control_data_t& controls, bool ready_pin_fresh, uint32_t loop_tick, uint32_t loop_dt_ms) {
     uint8_t rtd_raw = (
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
@@ -241,7 +241,7 @@ bool rtd_update(const control_data_t& controls, bool ready_pin_fresh, uint32_t l
     return rtd;
 }
 
-int32_t compute_torque(
+static int32_t compute_torque(
     bms_limits_t* lim,
     const control_data_t* controls, 
     uint32_t motor_speed,
@@ -283,7 +283,7 @@ int32_t compute_torque(
     return torque_request;
 }
 
-void update_inverter(int32_t torque_request, bool inverter_lockout, bool should_disable_inverter) {
+static void update_inverter(int32_t torque_request, bool inverter_lockout, bool should_disable_inverter) {
     uint8_t tx_data[8];
 
     control_pack_inverter(
@@ -299,7 +299,7 @@ void update_inverter(int32_t torque_request, bool inverter_lockout, bool should_
     heartbeat_counter = heartbeat_counter & CAN_HEARTBEAT_MASK;
 }
 
-void update_brakes(const control_data_t* controls, uint32_t loop_tick) {
+static void update_brakes(const control_data_t* controls, uint32_t loop_tick) {
     uint8_t tx_data[CAN_BPS_DLC];
     if (loop_tick - bps_tick >= BPS_TX_MS) {
         control_pack_bps(
@@ -314,7 +314,7 @@ void update_brakes(const control_data_t* controls, uint32_t loop_tick) {
     }
 }
 
-void update_version(uint32_t loop_tick) {
+static void update_version(uint32_t loop_tick) {
     uint8_t tx_data[VERSION_DLC];
     if (loop_tick - version_tick >= VERSION_TX_MS) {
         version_pack(tx_data);
@@ -323,7 +323,7 @@ void update_version(uint32_t loop_tick) {
     }
 }
 
-void send_debug_controls(
+static void send_debug_controls(
     const control_data_t* controls,
     bool rtd_timeout,
     bool inverter_lockout,
@@ -348,7 +348,7 @@ void send_debug_controls(
     can_tx_send(CAN_ID_TX_DEBUG, tx_data, 8);
 }
 
-void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
+static void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
     uint8_t tx_data[2];
     tx_data[0] = (ready_to_drive) & 0x01;
     tx_data[1] = reset_cause;
@@ -356,7 +356,7 @@ void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
     can_tx_send(CAN_ID_TX_RTD, tx_data, 2);
 }
 
-void send_debug_loop(uint32_t loop_dt_max_ms) {
+static void send_debug_loop(uint32_t loop_dt_max_ms) {
     uint8_t tx_data[8];
 
     for (uint32_t i = 0; i < 7; i++) {
@@ -367,7 +367,7 @@ void send_debug_loop(uint32_t loop_dt_max_ms) {
     can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
 }
 
-void send_debug_limits(const bms_limits_t* lim, uint32_t motor_speed) {
+static void send_debug_limits(const bms_limits_t* lim, uint32_t motor_speed) {
     uint8_t tx_data[8];
 
     control_pack_limits(
@@ -380,7 +380,7 @@ void send_debug_limits(const bms_limits_t* lim, uint32_t motor_speed) {
     can_tx_send(CAN_ID_TX_LIMITS, tx_data, 8);
 }
 
-void send_debug_regen() {
+static void send_debug_regen() {
     uint8_t tx_data[REGEN_DEBUG_DLC];
     regen_pack_debug(tx_data);
     can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
@@ -450,9 +450,9 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
         send_debug_limits(&lim, snap.motor_speed);
 
-        #if REGEN_ENABLE
-        send_debug_regen();
-        #endif
+        if constexpr (REGEN_ENABLE) {
+            send_debug_regen();
+        }
 
         app_state.seen_print = snap.print_ticks;
     }
