@@ -55,16 +55,13 @@ struct loop_state_t {
 struct app_state_t {
     uint32_t seen_control = 0;
     uint32_t seen_print = 0;
+    uint32_t version_tick = 0;
 
     rtd_state_t rtd{};
     inverter_state_t inverter{};
     control_state_t control{};
     brakes_state_t brakes{};
     loop_state_t loop{};
-
-    uint32_t version_tick = 0;
-
-    uint8_t lc_was_enabled = 0;
 };
 
 
@@ -288,15 +285,7 @@ static int32_t compute_torque(
                 lim, regen_cut, loop_dt_ms);
     }
 
-    lc_feed_tick(loop_tick);
-    if (launch_control_enable) {
-        torque_request = lc_update(
-            torque_request, motor_speed, controls->throttle.tps);
-        app.lc_was_enabled = 1;
-    } else if (app.lc_was_enabled) {
-        lc_init();
-        app.lc_was_enabled = 0;
-    }
+    /* launch control needs rework */
 
     if (should_disable_inverter) {
         torque_request=0;
