@@ -24,13 +24,13 @@ struct isr_state_t {
     volatile uint32_t motor_speed = 0;
     volatile uint32_t motor_speed_tick = 0;
 
-    volatile uint8_t inverter_enabled = 0;
-    volatile uint8_t inverter_lockout = 1;
+    volatile bool inverter_enabled = 0;
+    volatile bool inverter_lockout = 1;
 
     volatile uint32_t control_ticks = 0;
     volatile uint32_t print_ticks = 0;
 
-    volatile uint32_t rtd_buzzer_counter = 0;
+    volatile bool ready_pin_seen = 0;
     volatile uint32_t last_ready_pin_ms = 0;
 };
 
@@ -62,9 +62,6 @@ static inline void crit_exit(uint32_t s)
 static isr_state_t isr_state{};
 static app_state_t app_state{};
 
-constexpr uint32_t RTD_BUZZER_MS = 20 * RTD_BUZZER_TICKS;
-constexpr uint32_t RTD_TIMEOUT_MS = 20 * RTD_TIMEOUT_TICKS;
-
 void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
     CAN_RxHeaderTypeDef rx_header;
     uint8_t rx_data[8];
@@ -86,6 +83,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 		//inv_message = rx_data[6]; // not used anywhere?
 		if (ready_pin_state) {
 			isr_state.last_ready_pin_ms = HAL_GetTick();
+            isr_state.ready_pin_seen = true;
 		}
 	} else if (rx_header.StdId == CAN_ID_RX_MOTOR_SPEED) {
 		int16_t motor_speed_raw = (int16_t) (uint16_t) (rx_data[3] << 8
@@ -161,10 +159,11 @@ void app_start() {
     last_loop_tick = HAL_GetTick();
     version_tick = last_loop_tick - VERSION_TX_MS;
     bps_tick = last_loop_tick;
+    app_state.buzzer_start_ms = last_loop_tick - RTD_BUZZER_MS;
 }
 
 control_data_t controls_update() {
-    control_data_t controls;
+    control_data_t controls{};
 
     adc_update();
     controls.adcs.tps1_adc = adc_tps1();
@@ -184,7 +183,7 @@ control_data_t controls_update() {
     return controls;
 }
 
-bool rtd_update(const control_data_t& controls, uint32_t last_ready_pin_ms, uint32_t loop_tick, uint32_t loop_dt_ms) {
+bool rtd_update(const control_data_t& controls, bool ready_pin_fresh, uint32_t loop_tick, uint32_t loop_dt_ms) {
     uint8_t rtd_raw = (
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
@@ -197,11 +196,11 @@ bool rtd_update(const control_data_t& controls, uint32_t last_ready_pin_ms, uint
         rtd = true;
     }
 
-    rtd &= loop_tick - last_ready_pin_ms < RTD_TIMEOUT_MS;
+    rtd &= ready_pin_fresh;
     bool rtd_rising = rtd && !app_state.ready_to_drive;
 
     if (rtd_rising) {
-        app_state.buzzer_start_ms = HAL_GetTick();
+        app_state.buzzer_start_ms = loop_tick;
     }
 
     HAL_GPIO_WritePin(
@@ -227,6 +226,7 @@ int32_t compute_torque(
     uint32_t motor_speed,
     bool should_disable_inverter,
     bool any_faults,
+    uint32_t motor_speed_tick,
     uint32_t loop_tick, 
     uint32_t loop_dt_ms
 ) {
@@ -245,7 +245,7 @@ int32_t compute_torque(
             lim, regen_cut, loop_dt_ms);
 #endif
 
-    lc_feed_tick(HAL_GetTick());
+    lc_feed_tick(loop_tick);
     if (launch_control_enable) {
         torque_request = lc_update(
             torque_request, motor_speed, controls->throttle.tps);
@@ -304,7 +304,7 @@ void update_version(uint32_t loop_tick) {
 
 void send_debug_controls(
     const control_data_t* controls,
-    uint16_t rtd_timeout,
+    bool rtd_timeout,
     bool inverter_lockout,
     bool inverter_enabled,
     bool bse_error,
@@ -388,8 +388,9 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
         app_state.loop_dt_max_ms = loop_dt_ms;
     }
 
+    const bool ready_pin_fresh = isr_state_snapshot.ready_pin_seen && (loop_tick - isr_state_snapshot.last_ready_pin_ms) < RTD_TIMEOUT_MS;
     const control_data_t controls = controls_update();
-    app_state.ready_to_drive = rtd_update(controls, isr_state_snapshot.last_ready_pin_ms, loop_tick, loop_dt_ms);
+    app_state.ready_to_drive = rtd_update(controls, ready_pin_fresh, loop_tick, loop_dt_ms);
     const bool bse_error = control_bse(&ctrl, controls.brakes.brake_pressed, controls.throttle.tps);
     const uint8_t any_faults = control_any_faults(&controls, bse_error);
     const bool should_disable_inverter = control_fault_debounce(&ctrl, any_faults, loop_dt_ms) || !app_state.ready_to_drive;
@@ -401,6 +402,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
         isr_state_snapshot.motor_speed,
         should_disable_inverter,
         any_faults,
+        isr_state_snapshot.motor_speed_tick,
         loop_tick,
         loop_dt_ms
     );
@@ -412,7 +414,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     if (isr_state_snapshot.print_ticks != app_state.seen_print) {
         send_debug_controls(
             &controls, 
-            loop_tick - isr_state_snapshot.last_ready_pin_ms > RTD_TIMEOUT_MS, 
+            !ready_pin_fresh, 
             isr_state_snapshot.inverter_lockout, 
             isr_state_snapshot.inverter_enabled, 
             bse_error, 
