@@ -62,9 +62,6 @@ static inline void crit_exit(uint32_t s)
 static isr_state_t isr_state{};
 static app_state_t app_state{};
 
-constexpr uint32_t RTD_BUZZER_MS = 20 * RTD_BUZZER_TICKS;
-constexpr uint32_t RTD_TIMEOUT_MS = 20 * RTD_TIMEOUT_TICKS;
-
 void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
     CAN_RxHeaderTypeDef rx_header;
     uint8_t rx_data[8];
