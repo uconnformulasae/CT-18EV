@@ -35,21 +35,6 @@ struct timed_event_t {
     }
 };
 
-// written in ISRs, read in app_step
-struct isr_state_t {  
-    uint32_t motor_speed = 0;
-    uint32_t motor_speed_tick = 0;
-
-    bool inverter_enabled = 0;
-    bool inverter_lockout = 1;
-
-    uint32_t control_ticks = 0;
-    uint32_t print_ticks = 0;
-
-    bool ready_pin_seen = 0;
-    uint32_t last_ready_pin_ms = 0;
-};
-
 struct rtd_state_t {
     bool ready_to_drive = false;
     timed_event_t buzzer_timer{RTD_BUZZER_MS};
@@ -67,6 +52,10 @@ struct loop_state_t {
     /* Worst control loop period (ms) */
     uint32_t loop_dt_max_ms = 0;
     uint32_t last_loop_tick = 0;
+};
+
+struct version_state_t {
+    timed_event_t version_periodic{VERSION_TX_MS};
 };
 
 struct loop_timing_t { 
@@ -87,8 +76,19 @@ struct vehicle_status_t {
     bool should_disable_inverter;
 };
 
-struct version_state_t {
-    timed_event_t version_periodic{VERSION_TX_MS};
+// written in ISRs, read in app_step
+struct isr_state_t {  
+    uint32_t motor_speed = 0;
+    uint32_t motor_speed_tick = 0;
+
+    bool inverter_enabled = 0;
+    bool inverter_lockout = 1;
+
+    uint32_t control_ticks = 0;
+    uint32_t print_ticks = 0;
+
+    bool ready_pin_seen = 0;
+    uint32_t last_ready_pin_ms = 0;
 };
 
 // bookkeeping for loop only, doesn't need volatile
@@ -107,15 +107,13 @@ struct app_state_t {
 static volatile isr_state_t isr_state{};
 static app_state_t app{};
 
-static inline uint32_t crit_enter(void)
-{
+static inline uint32_t crit_enter() {
     uint32_t pm = __get_PRIMASK();
     __disable_irq();
     return pm;
 }
 
-static inline void crit_exit(uint32_t s)
-{
+static inline void crit_exit(uint32_t s) {
     __set_PRIMASK(s);
 }
 
@@ -139,6 +137,7 @@ static inline isr_state_t take_isr_snapshot() {
     return snap;
 }
 
+// TODO: move decoding to can_rx.c
 void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
     CAN_RxHeaderTypeDef rx_header;
     uint8_t rx_data[8];
@@ -198,6 +197,8 @@ static void add_can_filter(CAN_HandleTypeDef* hcan, uint32_t bank, uint32_t id) 
 
 static void configure_can(CAN_HandleTypeDef* hcan) {
     /* Bank 1 held 0x0B1 (dynamic torque limit); nothing decodes it. */
+
+    // NOTE: should probably just use an incrementing counter here?
     add_can_filter(hcan, 2, CAN_ID_RX_INVERTER_STATE);
     add_can_filter(hcan, 3, CAN_ID_RX_MOTOR_SPEED);
     add_can_filter(hcan, 4, CAN_ID_RX_BMS_LIMITS);
@@ -275,9 +276,9 @@ static control_inputs_t read_inputs(control_state_t& control_state) {
 static rtd_status_t rtd_compute(
     const rtd_state_t& rtd,
     const control_inputs_t& controls, 
+    const loop_timing_t& timing,
     bool ready_pin_fresh,
-    bool rtd_raw,
-    const loop_timing_t& timing
+    bool rtd_raw
 ) {
     rtd_raw &= controls.brakes.brake_pressed;
     
@@ -299,8 +300,8 @@ static rtd_status_t rtd_compute(
 static void rtd_update(
     rtd_state_t& rtd,
     const control_inputs_t& controls, 
-    bool ready_pin_fresh, 
-    const loop_timing_t& timing
+    const loop_timing_t& timing,
+    bool ready_pin_fresh
 ) {
     bool rtd_raw = (
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
@@ -309,9 +310,9 @@ static void rtd_update(
     rtd_status_t rtd_status = rtd_compute(
         rtd,
         controls,
+        timing,
         ready_pin_fresh,
-        rtd_raw,
-        timing
+        rtd_raw
     );
 
     if (rtd_status.rtd_rising) {
@@ -479,6 +480,7 @@ static void send_debug_regen() {
     can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
+// TODO: move telemetry to telemetry.c
 static void send_telemetry(
     const control_inputs_t& inputs,
     const vehicle_status_t& status,
@@ -552,8 +554,8 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     rtd_update(
         app.rtd, 
         inputs, 
-        ready_pin_fresh, 
-        timing
+        timing,
+        ready_pin_fresh
     );
 
     const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, ready_pin_fresh);
