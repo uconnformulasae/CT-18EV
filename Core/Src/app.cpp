@@ -64,19 +64,22 @@ struct vehicle_status_t {
     bool should_disable_inverter;
 };
 
+struct version_state_t {
+    uint32_t version_tick = 0;
+};
+
 // bookkeeping for loop only, doesn't need volatile
 struct app_state_t {
     uint32_t seen_control = 0;
     uint32_t seen_print = 0;
-    uint32_t version_tick = 0;
-
+    
     rtd_state_t rtd{};
     inverter_state_t inverter{};
     control_state_t control{};
     brakes_state_t brakes{};
     loop_state_t loop{};
+    version_state_t version{};
 };
-
 
 static volatile isr_state_t isr_state{};
 static app_state_t app{};
@@ -179,8 +182,9 @@ static void configure_can(CAN_HandleTypeDef* hcan) {
 
 	HAL_CAN_Start(hcan);
 
-	if (HAL_CAN_ActivateNotification(hcan, CAN_IT_RX_FIFO0_MSG_PENDING)
-			!= HAL_OK) {
+	if (
+        HAL_CAN_ActivateNotification(hcan, CAN_IT_RX_FIFO0_MSG_PENDING) != HAL_OK
+    ) {
 		Error_Handler();
 	}
 }
@@ -204,7 +208,7 @@ void app_init(CAN_HandleTypeDef* hcan) {
 void app_start() {
     app.inverter.heartbeat_counter = 0;
     app.loop.last_loop_tick = HAL_GetTick();
-    app.version_tick = app.loop.last_loop_tick - VERSION_TX_MS;
+    app.version.version_tick = app.loop.last_loop_tick - VERSION_TX_MS;
     app.brakes.bps_tick = app.loop.last_loop_tick;
     app.rtd.buzzer_start_ms = app.loop.last_loop_tick - RTD_BUZZER_MS;
 }
@@ -224,7 +228,7 @@ static loop_timing_t timing_update(loop_state_t& loop) {
     };
 }
 
-static control_inputs_t controls_update(control_state_t& control_state) {
+static control_inputs_t read_inputs(control_state_t& control_state) {
     control_inputs_t controls{};
 
     adc_update();
@@ -245,37 +249,54 @@ static control_inputs_t controls_update(control_state_t& control_state) {
     return controls;
 }
 
+static bool rtd_compute(
+    rtd_state_t& rtd,
+    const control_inputs_t& controls, 
+    bool ready_pin_fresh,
+    bool rtd_raw,
+    const loop_timing_t& timing
+) {
+    rtd_raw &= controls.brakes.brake_pressed;
+    
+    bool ready_to_drive = 0;
+
+    if (rtd_debounce_update(rtd_raw, timing.dt_ms)) {
+        ready_to_drive = true;
+    }
+
+    ready_to_drive &= ready_pin_fresh;
+    bool rtd_rising = ready_to_drive && !rtd.ready_to_drive;
+
+    if (rtd_rising) {
+        rtd.buzzer_start_ms = timing.tick_ms;
+    }
+
+    return ready_to_drive;
+}
+
 static void rtd_update(
-    rtd_state_t& rtd_state,
+    rtd_state_t& rtd,
     const control_inputs_t& controls, 
     bool ready_pin_fresh, 
-    uint32_t loop_tick, 
-    uint32_t loop_dt_ms
+    const loop_timing_t& timing
 ) {
     bool rtd_raw = (
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
 
-    rtd_raw &= controls.brakes.brake_pressed;
-    
-    bool rtd = 0;
-
-    if (rtd_debounce_update(rtd_raw, loop_dt_ms)) {
-        rtd = true;
-    }
-
-    rtd &= ready_pin_fresh;
-    bool rtd_rising = rtd && !rtd_state.ready_to_drive;
-
-    if (rtd_rising) {
-        rtd_state.buzzer_start_ms = loop_tick;
-    }
-
-    HAL_GPIO_WritePin(
-        PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, rtd ? GPIO_PIN_SET : GPIO_PIN_RESET
+    bool ready_to_drive = rtd_compute(
+        rtd,
+        controls,
+        ready_pin_fresh,
+        rtd_raw,
+        timing
     );
 
-    if (loop_tick - rtd_state.buzzer_start_ms < RTD_BUZZER_MS) {
+    HAL_GPIO_WritePin(
+        PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
+    );
+
+    if (timing.tick_ms - rtd.buzzer_start_ms < RTD_BUZZER_MS) {
         HAL_GPIO_WritePin(
             PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_SET
         );
@@ -285,7 +306,7 @@ static void rtd_update(
         );
     }
 
-    rtd_state.ready_to_drive = rtd;
+    rtd.ready_to_drive = ready_to_drive;
 }
 
 static int32_t compute_torque(
@@ -311,7 +332,7 @@ static int32_t compute_torque(
                 &lim, regen_cut, timing.dt_ms);
     }
 
-    /* launch control needs rework */
+    /* launch control needs rework, removed here at the moment */
 
     if (status.should_disable_inverter) {
         torque_request=0;
@@ -356,12 +377,12 @@ static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t* 
     }
 }
 
-static void update_version(uint32_t loop_tick) {
+static void update_version(version_state_t& version, uint32_t loop_tick) {
     uint8_t tx_data[VERSION_DLC];
-    if (loop_tick - app.version_tick >= VERSION_TX_MS) {
+    if (loop_tick - version.version_tick >= VERSION_TX_MS) {
         version_pack(tx_data);
         can_tx_send(VERSION_CAN_ID, tx_data, VERSION_DLC);
-        app.version_tick = loop_tick;
+        version.version_tick = loop_tick;
     }
 }
 
@@ -427,6 +448,7 @@ static void send_debug_regen() {
 static void send_telemetry(
     const control_inputs_t& inputs,
     const vehicle_status_t& status,
+    const loop_state_t& loop,
     const rtd_state_t& rtd,
     const bms_limits_t& lim,
     const isr_state_t& snap,
@@ -434,7 +456,7 @@ static void send_telemetry(
 ) {
     send_debug_controls(inputs, status, snap);
     send_debug_rtd(rtd.ready_to_drive, reset_cause);
-    send_debug_loop(app.loop.loop_dt_max_ms);
+    send_debug_loop(loop.loop_dt_max_ms);
     send_debug_limits(&lim, snap.motor_speed);
 
     if constexpr (REGEN_ENABLE) {
@@ -458,8 +480,7 @@ static vehicle_status_t evaluate_status(
         rtd, 
         inputs, 
         ready_pin_fresh, 
-        timing.tick_ms, 
-        timing.dt_ms
+        timing
     );
     
     const bool bse_error = control_bse(
@@ -478,7 +499,7 @@ static vehicle_status_t evaluate_status(
             &control, any_faults, 
             timing.dt_ms
         ) || 
-        !app.rtd.ready_to_drive
+        !rtd.ready_to_drive
     );
 
     return vehicle_status_t {
@@ -499,7 +520,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     app.seen_control = snap.control_ticks;
 
     const loop_timing_t timing = timing_update(app.loop);
-    const control_inputs_t inputs = controls_update(app.control);
+    const control_inputs_t inputs = read_inputs(app.control);
     const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, snap);
     const bms_limits_t lim = bms_limits_get(timing.tick_ms);
     
@@ -525,10 +546,13 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
         timing.tick_ms
     );
 
-    update_version(timing.tick_ms);
+    update_version(
+        app.version,
+        timing.tick_ms
+    );
 
     if (snap.print_ticks != app.seen_print) {
-        send_telemetry(inputs, status, app.rtd, lim, snap, reset_cause);
+        send_telemetry(inputs, status, app.loop, app.rtd, lim, snap, reset_cause);
         app.seen_print = snap.print_ticks;
     }
 

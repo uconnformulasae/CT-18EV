@@ -18,6 +18,7 @@ static float calibrate(float v, float v0, float v100)
 
 static float iir(float *avg, float x)
 {
+    // NOTE: this implicity depends on sample rate (intentional?)
     *avg = (*avg == 0.0f) ? x : *avg * TPS_IIR_RATIO + x * (1.0f - TPS_IIR_RATIO);
     return *avg;
 }
