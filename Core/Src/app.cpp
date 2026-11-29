@@ -74,6 +74,11 @@ struct loop_timing_t {
     uint32_t dt_ms; 
 };
 
+struct rtd_status_t {
+    bool ready_to_drive;
+    bool rtd_rising;
+};
+
 struct vehicle_status_t {
     bool ready_pin_fresh;
     bool ready_to_drive;
@@ -267,9 +272,8 @@ static control_inputs_t read_inputs(control_state_t& control_state) {
     return controls;
 }
 
-// TODO: return rising edge time so this function is pure
-static bool rtd_compute(
-    rtd_state_t& rtd,
+static rtd_status_t rtd_compute(
+    const rtd_state_t& rtd,
     const control_inputs_t& controls, 
     bool ready_pin_fresh,
     bool rtd_raw,
@@ -286,11 +290,10 @@ static bool rtd_compute(
     ready_to_drive &= ready_pin_fresh;
     bool rtd_rising = ready_to_drive && !rtd.ready_to_drive;
 
-    if (rtd_rising) {
-        rtd.buzzer_timer.set_start(timing.tick_ms);
-    }
-
-    return ready_to_drive;
+    return rtd_status_t{
+        .ready_to_drive = ready_to_drive,
+        .rtd_rising = rtd_rising
+    };
 }
 
 static void rtd_update(
@@ -303,7 +306,7 @@ static void rtd_update(
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
 
-    bool ready_to_drive = rtd_compute(
+    rtd_status_t rtd_status = rtd_compute(
         rtd,
         controls,
         ready_pin_fresh,
@@ -311,8 +314,12 @@ static void rtd_update(
         timing
     );
 
+    if (rtd_status.rtd_rising) {
+        rtd.buzzer_timer.set_start(timing.tick_ms);
+    }
+
     HAL_GPIO_WritePin(
-        PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
+        PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, rtd_status.ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
     );
 
     if (rtd.buzzer_timer.is_due(timing.tick_ms)) {
@@ -325,7 +332,7 @@ static void rtd_update(
         );
     }
 
-    rtd.ready_to_drive = ready_to_drive;
+    rtd.ready_to_drive = rtd_status.ready_to_drive;
 }
 
 static int32_t compute_torque(
