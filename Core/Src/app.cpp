@@ -56,11 +56,11 @@ struct app_state_t {
     uint32_t seen_control = 0;
     uint32_t seen_print = 0;
 
-    rtd_state_t rtd_state{};
-    inverter_state_t inverter_state{};
-    control_state_t control_state{};
-    brakes_state_t brakes_state{};
-    loop_state_t loop_state{};
+    rtd_state_t rtd{};
+    inverter_state_t inverter{};
+    control_state_t control{};
+    brakes_state_t brakes{};
+    loop_state_t loop{};
 
     uint32_t version_tick = 0;
 
@@ -69,7 +69,7 @@ struct app_state_t {
 
 
 static volatile isr_state_t isr_state{};
-static app_state_t app_state{};
+static app_state_t app{};
 
 static inline uint32_t crit_enter(void)
 {
@@ -187,19 +187,19 @@ void app_init(CAN_HandleTypeDef* hcan) {
     #endif
 
     bms_limits_init();
-    control_init(&app_state.control_state);
+    control_init(&app.control);
 }
 
 
 void app_start() {
-    app_state.inverter_state.heartbeat_counter = 0;
-    app_state.loop_state.last_loop_tick = HAL_GetTick();
-    app_state.version_tick = app_state.loop_state.last_loop_tick - VERSION_TX_MS;
-    app_state.brakes_state.bps_tick = app_state.loop_state.last_loop_tick;
-    app_state.rtd_state.buzzer_start_ms = app_state.loop_state.last_loop_tick - RTD_BUZZER_MS;
+    app.inverter.heartbeat_counter = 0;
+    app.loop.last_loop_tick = HAL_GetTick();
+    app.version_tick = app.loop.last_loop_tick - VERSION_TX_MS;
+    app.brakes.bps_tick = app.loop.last_loop_tick;
+    app.rtd.buzzer_start_ms = app.loop.last_loop_tick - RTD_BUZZER_MS;
 }
 
-static control_data_t controls_update() {
+static control_data_t controls_update(control_state_t& control_state) {
     control_data_t controls{};
 
     adc_update();
@@ -207,7 +207,7 @@ static control_data_t controls_update() {
     controls.adcs.tps2_adc = adc_tps2();
     controls.adcs.bps_adc = adc_bps();
 
-    const control_throttle_t throttle = control_throttle(&app_state.control_state,
+    const control_throttle_t throttle = control_throttle(&control_state,
         static_cast<float>(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
         static_cast<float>(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
     );
@@ -292,10 +292,10 @@ static int32_t compute_torque(
     if (launch_control_enable) {
         torque_request = lc_update(
             torque_request, motor_speed, controls->throttle.tps);
-        app_state.lc_was_enabled = 1;
-    } else if (app_state.lc_was_enabled) {
+        app.lc_was_enabled = 1;
+    } else if (app.lc_was_enabled) {
         lc_init();
-        app_state.lc_was_enabled = 0;
+        app.lc_was_enabled = 0;
     }
 
     if (should_disable_inverter) {
@@ -343,10 +343,10 @@ static void update_brakes(brakes_state_t& brakes_state, const control_data_t* co
 
 static void update_version(uint32_t loop_tick) {
     uint8_t tx_data[VERSION_DLC];
-    if (loop_tick - app_state.version_tick >= VERSION_TX_MS) {
+    if (loop_tick - app.version_tick >= VERSION_TX_MS) {
         version_pack(tx_data);
         can_tx_send(VERSION_CAN_ID, tx_data, VERSION_DLC);
-        app_state.version_tick = loop_tick;
+        app.version_tick = loop_tick;
     }
 }
 
@@ -420,31 +420,61 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
     can_tx_pump();
 
-    if (snap.control_ticks == app_state.seen_control) {
+    if (snap.control_ticks == app.seen_control) {
         return;
     }
 
-    app_state.seen_control = snap.control_ticks;
+    app.seen_control = snap.control_ticks;
 
     const uint32_t loop_tick = HAL_GetTick();
-    const uint32_t loop_dt_ms = loop_tick - app_state.loop_state.last_loop_tick;
-    app_state.loop_state.last_loop_tick = loop_tick;
+    const uint32_t loop_dt_ms = loop_tick - app.loop.last_loop_tick;
+    app.loop.last_loop_tick = loop_tick;
 
-    if (loop_dt_ms > app_state.loop_state.loop_dt_max_ms) {
-        app_state.loop_state.loop_dt_max_ms = loop_dt_ms;
+    if (loop_dt_ms > app.loop.loop_dt_max_ms) {
+        app.loop.loop_dt_max_ms = loop_dt_ms;
     }
 
-    const bool ready_pin_fresh = snap.ready_pin_seen && (loop_tick - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS;
-    const control_data_t controls = controls_update();
-    app_state.rtd_state.ready_to_drive = rtd_update(app_state.rtd_state, controls, ready_pin_fresh, loop_tick, loop_dt_ms);
-    const bool bse_error = control_bse(&app_state.control_state, controls.brakes.brake_pressed, controls.throttle.tps);
-    const uint8_t any_faults = control_any_faults(&controls, bse_error);
-    const bool should_disable_inverter = control_fault_debounce(&app_state.control_state, any_faults, loop_dt_ms) || !app_state.rtd_state.ready_to_drive;
+    const bool ready_pin_fresh = (
+        snap.ready_pin_seen && 
+        (loop_tick - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
+    );
+
+    const control_data_t control_inputs = controls_update(
+        app.control
+    );
+    
+    app.rtd.ready_to_drive = rtd_update(
+        app.rtd, 
+        control_inputs, 
+        ready_pin_fresh, 
+        loop_tick, 
+        loop_dt_ms
+    );
+    
+    const bool bse_error = control_bse(
+        &app.control, 
+        control_inputs.brakes.brake_pressed, 
+        control_inputs.throttle.tps
+    );
+    
+    const uint8_t any_faults = control_any_faults(
+        &control_inputs, 
+        bse_error
+    );
+
+    const bool should_disable_inverter = (
+        control_fault_debounce(
+            &app.control, any_faults, 
+            loop_dt_ms
+        ) 
+        || !app.rtd.ready_to_drive
+    );
+
     bms_limits_t lim = bms_limits_get(loop_tick);
 
     torque_request = compute_torque(
         &lim,
-        &controls,
+        &control_inputs,
         snap.motor_speed,
         should_disable_inverter,
         any_faults,
@@ -453,27 +483,37 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
         loop_dt_ms
     );
 
-    update_inverter(app_state.inverter_state, torque_request, snap.inverter_lockout, should_disable_inverter);
-    update_brakes(app_state.brakes_state, &controls, loop_tick);
+    update_inverter(
+        app.inverter, torque_request, 
+        snap.inverter_lockout, 
+        should_disable_inverter
+    );
+
+    update_brakes(
+        app.brakes, 
+        &control_inputs, 
+        loop_tick
+    );
+
     update_version(loop_tick);
 
-    if (snap.print_ticks != app_state.seen_print) {
+    if (snap.print_ticks != app.seen_print) {
         send_debug_controls(
-            &controls, 
+            &control_inputs, 
             !ready_pin_fresh, 
             snap.inverter_lockout, 
             snap.inverter_enabled, 
             bse_error, 
-            app_state.rtd_state.ready_to_drive, 
+            app.rtd.ready_to_drive, 
             should_disable_inverter
         );
 
         send_debug_rtd(
-            app_state.rtd_state.ready_to_drive,
+            app.rtd.ready_to_drive,
             reset_cause
         );
 
-        send_debug_loop(app_state.loop_state.loop_dt_max_ms);
+        send_debug_loop(app.loop.loop_dt_max_ms);
 
         send_debug_limits(&lim, snap.motor_speed);
 
@@ -481,7 +521,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
             send_debug_regen();
         }
 
-        app_state.seen_print = snap.print_ticks;
+        app.seen_print = snap.print_ticks;
     }
 
     /* Only a finished control step feeds the dog */
