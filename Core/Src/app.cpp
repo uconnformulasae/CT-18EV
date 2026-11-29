@@ -16,6 +16,25 @@ extern "C" {
 
 #include <algorithm>
 
+struct timed_event_t {
+    uint32_t period_ms;
+    uint32_t last_ms;
+    
+    timed_event_t(uint32_t period_ms) : period_ms(period_ms) {
+
+    }
+
+    void set_start(uint32_t now_ms) {
+        last_ms = now_ms;
+    }
+
+    bool is_due(uint32_t now_ms) { 
+        if (now_ms - last_ms < period_ms) return false;
+        last_ms = now_ms;
+        return true;
+    }
+};
+
 // written in ISRs, read in app_step
 struct isr_state_t {  
     uint32_t motor_speed = 0;
@@ -33,7 +52,7 @@ struct isr_state_t {
 
 struct rtd_state_t {
     bool ready_to_drive = false;
-    uint32_t buzzer_start_ms = 0;
+    timed_event_t buzzer_timer{RTD_BUZZER_MS};
 };
 
 struct inverter_state_t {
@@ -41,14 +60,13 @@ struct inverter_state_t {
 };
 
 struct brakes_state_t {
-    uint32_t bps_tick = 0;
+    timed_event_t bps_periodic{BPS_TX_MS};
 };
 
 struct loop_state_t {
     /* Worst control loop period (ms) */
     uint32_t loop_dt_max_ms = 0;
     uint32_t last_loop_tick = 0;
-
 };
 
 struct loop_timing_t { 
@@ -65,7 +83,7 @@ struct vehicle_status_t {
 };
 
 struct version_state_t {
-    uint32_t version_tick = 0;
+    timed_event_t version_periodic{VERSION_TX_MS};
 };
 
 // bookkeeping for loop only, doesn't need volatile
@@ -126,7 +144,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 	}
 
 	if (rx_header.IDE != CAN_ID_STD) {
-		//ext_frame_count += 1; // not used anywhere?
+		//ext_frame_count += 1; // TODO: not used anywhere?
 		return;
 	}
 
@@ -134,7 +152,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 		isr_state.inverter_enabled = rx_data[6] & 0x01;
 		isr_state.inverter_lockout = (rx_data[6] >> 7) & 0x01;
 		uint8_t ready_pin_state = (rx_data[3] >> 1) & 0x01;
-		//inv_message = rx_data[6]; // not used anywhere?
+		//inv_message = rx_data[6]; // TODO: not used anywhere?
 		if (ready_pin_state) {
 			isr_state.last_ready_pin_ms = HAL_GetTick();
             isr_state.ready_pin_seen = true;
@@ -204,13 +222,13 @@ void app_init(CAN_HandleTypeDef* hcan) {
     control_init(&app.control);
 }
 
-
 void app_start() {
     app.inverter.heartbeat_counter = 0;
     app.loop.last_loop_tick = HAL_GetTick();
-    app.version.version_tick = app.loop.last_loop_tick - VERSION_TX_MS;
-    app.brakes.bps_tick = app.loop.last_loop_tick;
-    app.rtd.buzzer_start_ms = app.loop.last_loop_tick - RTD_BUZZER_MS;
+
+    app.version.version_periodic.set_start(app.loop.last_loop_tick - VERSION_TX_MS);
+    app.brakes.bps_periodic.set_start(app.loop.last_loop_tick);
+    app.rtd.buzzer_timer.set_start(app.loop.last_loop_tick - RTD_BUZZER_MS);
 }
 
 static loop_timing_t timing_update(loop_state_t& loop) {
@@ -249,6 +267,7 @@ static control_inputs_t read_inputs(control_state_t& control_state) {
     return controls;
 }
 
+// TODO: return rising edge time so this function is pure
 static bool rtd_compute(
     rtd_state_t& rtd,
     const control_inputs_t& controls, 
@@ -268,7 +287,7 @@ static bool rtd_compute(
     bool rtd_rising = ready_to_drive && !rtd.ready_to_drive;
 
     if (rtd_rising) {
-        rtd.buzzer_start_ms = timing.tick_ms;
+        rtd.buzzer_timer.set_start(timing.tick_ms);
     }
 
     return ready_to_drive;
@@ -296,7 +315,7 @@ static void rtd_update(
         PIN_RTD_LIGHT_PORT, PIN_RTD_LIGHT, ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
     );
 
-    if (timing.tick_ms - rtd.buzzer_start_ms < RTD_BUZZER_MS) {
+    if (rtd.buzzer_timer.is_due(timing.tick_ms)) {
         HAL_GPIO_WritePin(
             PIN_RTD_BUZZER_PORT, PIN_RTD_BUZZER, GPIO_PIN_SET
         );
@@ -323,16 +342,26 @@ static int32_t compute_torque(
             snap.motor_speed, lim.dpl_w);
 
     if constexpr (REGEN_ENABLE) {
-        const bool speed_stale = static_cast<int32_t> (timing.tick_ms - snap.motor_speed_tick)
-                > static_cast<int32_t>(MOTOR_SPEED_TIMEOUT_MS);
-        const bool regen_cut = inputs.brakes.brake_pressed || status.any_faults
-                || status.should_disable_inverter || speed_stale
-                || launch_control_enable;
-        torque_request = regen_update(torque_request, snap.motor_speed, inputs.throttle.tps,
-                &lim, regen_cut, timing.dt_ms);
+        const bool speed_stale = timing.tick_ms - snap.motor_speed_tick > MOTOR_SPEED_TIMEOUT_MS;
+        
+        const bool regen_cut = 
+            inputs.brakes.brake_pressed || 
+            status.any_faults || 
+            status.should_disable_inverter || 
+            speed_stale || 
+            launch_control_enable;
+
+        torque_request = regen_update(
+            torque_request, 
+            snap.motor_speed, 
+            inputs.throttle.tps,
+            &lim, 
+            regen_cut, 
+            timing.dt_ms
+        );
     }
 
-    /* launch control needs rework, removed here at the moment */
+    /* TODO: launch control needs rework, removed here at the moment */
 
     if (status.should_disable_inverter) {
         torque_request=0;
@@ -362,27 +391,25 @@ static void update_inverter(
     inverter_state.heartbeat_counter = inverter_state.heartbeat_counter & CAN_HEARTBEAT_MASK;
 }
 
-static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t* controls, uint32_t loop_tick) {
+static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t& controls, uint32_t loop_tick) {
     uint8_t tx_data[CAN_BPS_DLC];
-    if (loop_tick - brakes_state.bps_tick >= BPS_TX_MS) {
-        control_pack_bps(
-            tx_data, 
-            control_bps_psi(controls->brakes.bps), 
-            static_cast<uint16_t>(controls->adcs.bps_adc),
-            controls->brakes.brake_pressed, controls->brakes.bps_oor
-        );
+    if (!brakes_state.bps_periodic.is_due(loop_tick)) return;
 
-        can_tx_send(CAN_ID_TX_BPS, tx_data, CAN_BPS_DLC);
-        brakes_state.bps_tick = loop_tick;
-    }
+    control_pack_bps(
+        tx_data, 
+        control_bps_psi(controls.brakes.bps), 
+        static_cast<uint16_t>(controls.adcs.bps_adc),
+        controls.brakes.brake_pressed, controls.brakes.bps_oor
+    );
+
+    can_tx_send(CAN_ID_TX_BPS, tx_data, CAN_BPS_DLC);
 }
 
 static void update_version(version_state_t& version, uint32_t loop_tick) {
     uint8_t tx_data[VERSION_DLC];
-    if (loop_tick - version.version_tick >= VERSION_TX_MS) {
+    if (version.version_periodic.is_due(loop_tick)) {
         version_pack(tx_data);
         can_tx_send(VERSION_CAN_ID, tx_data, VERSION_DLC);
-        version.version_tick = loop_tick;
     }
 }
 
@@ -426,14 +453,14 @@ static void send_debug_loop(uint32_t loop_dt_max_ms) {
     can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
 }
 
-static void send_debug_limits(const bms_limits_t* lim, uint32_t motor_speed) {
+static void send_debug_limits(const bms_limits_t& lim, uint32_t motor_speed) {
     uint8_t tx_data[8];
 
     control_pack_limits(
         tx_data,
-        control_torque_limit(1.0f, motor_speed, lim->dpl_w),
+        control_torque_limit(1.0f, motor_speed, lim.dpl_w),
         static_cast<int32_t>(10.0f * regen_get_debug()->max_nm), 
-        lim
+        &lim
     );
 
     can_tx_send(CAN_ID_TX_LIMITS, tx_data, 8);
@@ -452,12 +479,12 @@ static void send_telemetry(
     const rtd_state_t& rtd,
     const bms_limits_t& lim,
     const isr_state_t& snap,
-    bool reset_cause
+    uint8_t reset_cause
 ) {
     send_debug_controls(inputs, status, snap);
     send_debug_rtd(rtd.ready_to_drive, reset_cause);
     send_debug_loop(loop.loop_dt_max_ms);
-    send_debug_limits(&lim, snap.motor_speed);
+    send_debug_limits(lim, snap.motor_speed);
 
     if constexpr (REGEN_ENABLE) {
         send_debug_regen();
@@ -469,20 +496,8 @@ static vehicle_status_t evaluate_status(
     control_state_t& control,
     const control_inputs_t& inputs,
     const loop_timing_t& timing,
-    const isr_state_t& snap
-) {
-    const bool ready_pin_fresh = (
-        snap.ready_pin_seen && 
-        (timing.tick_ms - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
-    );
-    
-    rtd_update(
-        rtd, 
-        inputs, 
-        ready_pin_fresh, 
-        timing
-    );
-    
+    bool ready_pin_fresh
+) {    
     const bool bse_error = control_bse(
         &control, 
         inputs.brakes.brake_pressed, 
@@ -521,7 +536,20 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
     const loop_timing_t timing = timing_update(app.loop);
     const control_inputs_t inputs = read_inputs(app.control);
-    const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, snap);
+    
+    const bool ready_pin_fresh = (
+        snap.ready_pin_seen && 
+        (timing.tick_ms - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
+    );
+    
+    rtd_update(
+        app.rtd, 
+        inputs, 
+        ready_pin_fresh, 
+        timing
+    );
+
+    const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, ready_pin_fresh);
     const bms_limits_t lim = bms_limits_get(timing.tick_ms);
     
     const int32_t torque_request = compute_torque(
@@ -542,7 +570,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
     update_brakes(
         app.brakes, 
-        &inputs, 
+        inputs, 
         timing.tick_ms
     );
 
