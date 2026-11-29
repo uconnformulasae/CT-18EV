@@ -235,15 +235,15 @@ int32_t compute_torque(
     torque_request = control_torque_limit(control_torque_map(controls->throttle.tps),
             motor_speed, lim->dpl_w);
 
-#if REGEN_ENABLE
-    const uint8_t speed_stale = (int32_t) (loop_tick - motor_speed_tick)
-            > (int32_t) MOTOR_SPEED_TIMEOUT_MS;
-    const uint8_t regen_cut = controls->brakes.brake_pressed || any_faults
-            || should_disable_inverter || speed_stale
-            || launch_control_enable;
-    torque_request = regen_update(torque_request, motor_speed, controls->throttle.tps,
-            lim, regen_cut, loop_dt_ms);
-#endif
+    if constexpr (REGEN_ENABLE) {
+        const uint8_t speed_stale = (int32_t) (loop_tick - motor_speed_tick)
+                > (int32_t) MOTOR_SPEED_TIMEOUT_MS;
+        const uint8_t regen_cut = controls->brakes.brake_pressed || any_faults
+                || should_disable_inverter || speed_stale
+                || launch_control_enable;
+        torque_request = regen_update(torque_request, motor_speed, controls->throttle.tps,
+                lim, regen_cut, loop_dt_ms);
+    }
 
     lc_feed_tick(loop_tick);
     if (launch_control_enable) {
