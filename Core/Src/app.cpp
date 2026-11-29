@@ -224,8 +224,8 @@ static loop_timing_t timing_update(loop_state_t& loop) {
     };
 }
 
-static control_data_t controls_update(control_state_t& control_state) {
-    control_data_t controls{};
+static control_inputs_t controls_update(control_state_t& control_state) {
+    control_inputs_t controls{};
 
     adc_update();
     controls.adcs.tps1_adc = adc_tps1();
@@ -247,7 +247,7 @@ static control_data_t controls_update(control_state_t& control_state) {
 
 static void rtd_update(
     rtd_state_t& rtd_state,
-    const control_data_t& controls, 
+    const control_inputs_t& controls, 
     bool ready_pin_fresh, 
     uint32_t loop_tick, 
     uint32_t loop_dt_ms
@@ -289,8 +289,8 @@ static void rtd_update(
 }
 
 static int32_t compute_torque(
-    bms_limits_t* lim,
-    const control_data_t& controls, 
+    const bms_limits_t& lim,
+    const control_inputs_t& inputs, 
     const vehicle_status_t& status,
     const isr_state_t& snap,
     const loop_timing_t& timing,
@@ -298,17 +298,17 @@ static int32_t compute_torque(
 ) {
     int32_t torque_request = 0;
 
-    torque_request = control_torque_limit(control_torque_map(controls.throttle.tps),
-            snap.motor_speed, lim->dpl_w);
+    torque_request = control_torque_limit(control_torque_map(inputs.throttle.tps),
+            snap.motor_speed, lim.dpl_w);
 
     if constexpr (REGEN_ENABLE) {
         const bool speed_stale = static_cast<int32_t> (timing.tick_ms - snap.motor_speed_tick)
                 > static_cast<int32_t>(MOTOR_SPEED_TIMEOUT_MS);
-        const bool regen_cut = controls.brakes.brake_pressed || status.any_faults
+        const bool regen_cut = inputs.brakes.brake_pressed || status.any_faults
                 || status.should_disable_inverter || speed_stale
                 || launch_control_enable;
-        torque_request = regen_update(torque_request, snap.motor_speed, controls.throttle.tps,
-                lim, regen_cut, timing.dt_ms);
+        torque_request = regen_update(torque_request, snap.motor_speed, inputs.throttle.tps,
+                &lim, regen_cut, timing.dt_ms);
     }
 
     /* launch control needs rework */
@@ -341,7 +341,7 @@ static void update_inverter(
     inverter_state.heartbeat_counter = inverter_state.heartbeat_counter & CAN_HEARTBEAT_MASK;
 }
 
-static void update_brakes(brakes_state_t& brakes_state, const control_data_t* controls, uint32_t loop_tick) {
+static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t* controls, uint32_t loop_tick) {
     uint8_t tx_data[CAN_BPS_DLC];
     if (loop_tick - brakes_state.bps_tick >= BPS_TX_MS) {
         control_pack_bps(
@@ -366,9 +366,9 @@ static void update_version(uint32_t loop_tick) {
 }
 
 static void send_debug_controls(
-    const control_data_t& controls,
-    const isr_state_t& snap,
-    const vehicle_status_t& status
+    const control_inputs_t& controls,
+    const vehicle_status_t& status,
+    const isr_state_t& snap
 ) {
     uint8_t tx_data[8];
 
@@ -424,12 +424,30 @@ static void send_debug_regen() {
     can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
-vehicle_status_t evaluate_status(
+static void send_telemetry(
+    const control_inputs_t& inputs,
+    const vehicle_status_t& status,
+    const rtd_state_t& rtd,
+    const bms_limits_t& lim,
+    const isr_state_t& snap,
+    bool reset_cause
+) {
+    send_debug_controls(inputs, status, snap);
+    send_debug_rtd(rtd.ready_to_drive, reset_cause);
+    send_debug_loop(app.loop.loop_dt_max_ms);
+    send_debug_limits(&lim, snap.motor_speed);
+
+    if constexpr (REGEN_ENABLE) {
+        send_debug_regen();
+    }
+}
+
+static vehicle_status_t evaluate_status(
     rtd_state_t& rtd,
     control_state_t& control,
-    const isr_state_t& snap, 
-    const control_data_t& inputs,
-    const loop_timing_t& timing
+    const control_inputs_t& inputs,
+    const loop_timing_t& timing,
+    const isr_state_t& snap
 ) {
     const bool ready_pin_fresh = (
         snap.ready_pin_seen && 
@@ -459,8 +477,8 @@ vehicle_status_t evaluate_status(
         control_fault_debounce(
             &control, any_faults, 
             timing.dt_ms
-        ) 
-        || !app.rtd.ready_to_drive
+        ) || 
+        !app.rtd.ready_to_drive
     );
 
     return vehicle_status_t {
@@ -475,21 +493,18 @@ vehicle_status_t evaluate_status(
 void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     can_tx_pump();
 
-    if (isr_state.control_ticks == app.seen_control) {
-        return;
-    }
+    if (isr_state.control_ticks == app.seen_control) return;
 
     const isr_state_t snap = take_isr_snapshot();
     app.seen_control = snap.control_ticks;
 
     const loop_timing_t timing = timing_update(app.loop);
-    const control_data_t inputs = controls_update(app.control);
-    const vehicle_status_t status  = evaluate_status(app.rtd, app.control, snap, inputs, timing);
-
-    bms_limits_t lim = bms_limits_get(timing.tick_ms);
-
-    int32_t torque_request = compute_torque(
-        &lim,
+    const control_inputs_t inputs = controls_update(app.control);
+    const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, snap);
+    const bms_limits_t lim = bms_limits_get(timing.tick_ms);
+    
+    const int32_t torque_request = compute_torque(
+        lim,
         inputs,
         status,
         snap,
@@ -513,21 +528,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     update_version(timing.tick_ms);
 
     if (snap.print_ticks != app.seen_print) {
-        send_debug_controls(inputs, snap, status);
-
-        send_debug_rtd(
-            app.rtd.ready_to_drive,
-            reset_cause
-        );
-
-        send_debug_loop(app.loop.loop_dt_max_ms);
-
-        send_debug_limits(&lim, snap.motor_speed);
-
-        if constexpr (REGEN_ENABLE) {
-            send_debug_regen();
-        }
-
+        send_telemetry(inputs, status, app.rtd, lim, snap, reset_cause);
         app.seen_print = snap.print_ticks;
     }
 

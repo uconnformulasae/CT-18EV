@@ -45,7 +45,7 @@ typedef struct  {
     control_throttle_t throttle;
     control_brakes_t brakes;
     control_adcs_t adcs;
-} control_data_t;
+} control_inputs_t;
 
 void control_init(control_state_t *c);
 
@@ -67,7 +67,7 @@ uint8_t control_bse(control_state_t *c, uint8_t brake, float tps);
 uint8_t control_fault_debounce(control_state_t *c, uint8_t fault, uint32_t dt_ms);
 
 /* Returns 1 for any OOR, TPS disagreement, BSE */
-uint8_t control_any_faults(const control_data_t* controls, uint8_t bse);
+uint8_t control_any_faults(const control_inputs_t* controls, uint8_t bse);
 
 /* TPS to 0..1 across the drive range */
 float control_torque_map(float tps);
@@ -79,7 +79,7 @@ void control_pack_inverter(uint8_t *d, int32_t torque, uint8_t lockout, uint8_t 
                            uint8_t heartbeat);
 void control_pack_debug(
     uint8_t *buf, 
-    const control_data_t *controls, 
+    const control_inputs_t *controls, 
     uint8_t rtd_timeout, 
     uint8_t inverter_lockout, 
     uint8_t inverter_enabled,

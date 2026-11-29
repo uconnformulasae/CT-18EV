@@ -81,7 +81,7 @@ uint8_t control_fault_debounce(control_state_t *c, uint8_t fault, uint32_t dt_ms
     return tripped;
 }
 
-uint8_t control_any_faults(const control_data_t* controls, uint8_t bse_error) {
+uint8_t control_any_faults(const control_inputs_t* controls, uint8_t bse_error) {
     return 
         controls->throttle.tps1_oor || 
         controls->throttle.tps2_oor|| 
@@ -129,7 +129,7 @@ void control_pack_inverter(uint8_t *d, int32_t torque, uint8_t lockout, uint8_t 
 
 void control_pack_debug(
     uint8_t *buf, 
-    const control_data_t *controls, 
+    const control_inputs_t *controls, 
     uint8_t rtd_timeout, 
     uint8_t inverter_lockout, 
     uint8_t inverter_enabled,
