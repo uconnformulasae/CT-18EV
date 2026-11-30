@@ -7,7 +7,6 @@ extern "C" {
 #include "adc.h"
 #include "can_tx.h"
 #include "rtd.h"
-#include "launch_control.h"
 #include "regen.h"
 #include "bms_limits.h"
 #include "control.h"
@@ -15,6 +14,8 @@ extern "C" {
 }
 
 #include <algorithm>
+
+volatile bool launch_control_enable = false;
 
 struct timed_event_t {
     uint32_t period_ms;
@@ -163,9 +164,6 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 		isr_state.motor_speed_tick = HAL_GetTick();
 	} else if (rx_header.StdId == CAN_ID_RX_BMS_LIMITS) {
 		bms_limits_feed(rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
-	} else if (rx_header.StdId == LC_AIM_WHEEL_SPEED_CAN_ID) {
-		uint16_t fl_speed = rx_data[1] << 8 | rx_data[0];
-		lc_feed_wheel_speed(fl_speed);
 	}
 }
 
@@ -197,7 +195,6 @@ static void configure_can(CAN_HandleTypeDef* hcan) {
     add_can_filter(hcan, 2, CAN_ID_RX_INVERTER_STATE);
     add_can_filter(hcan, 3, CAN_ID_RX_MOTOR_SPEED);
     add_can_filter(hcan, 4, CAN_ID_RX_BMS_LIMITS);
-    add_can_filter(hcan, 6, LC_AIM_WHEEL_SPEED_CAN_ID);
 
 	HAL_CAN_Start(hcan);
 
@@ -210,7 +207,6 @@ static void configure_can(CAN_HandleTypeDef* hcan) {
 
 void app_init(CAN_HandleTypeDef* hcan) {
 	configure_can(hcan);
-	lc_init();
 	adc_init();
 	rtd_init(&app.rtd);
 	can_tx_init();
