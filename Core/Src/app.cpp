@@ -39,11 +39,6 @@ struct timed_event_t {
     }
 };
 
-struct rtd_state_t {
-    bool ready_to_drive = false;
-    timed_event_t buzzer_timer{RTD_BUZZER_MS};
-};
-
 struct inverter_state_t {
     uint8_t heartbeat_counter = 0;
 };
@@ -65,11 +60,6 @@ struct version_state_t {
 struct loop_timing_t { 
     uint32_t tick_ms; 
     uint32_t dt_ms; 
-};
-
-struct rtd_status_t {
-    bool ready_to_drive;
-    bool rtd_rising;
 };
 
 struct vehicle_status_t {
@@ -221,7 +211,7 @@ void app_init(CAN_HandleTypeDef* hcan) {
 	configure_can(hcan);
 	lc_init();
 	adc_init();
-	rtd_init();
+	rtd_init(&app.rtd);
 	can_tx_init();
 
     if constexpr (REGEN_ENABLE) {
@@ -238,7 +228,8 @@ void app_start() {
 
     app.version.version_periodic.set_start(app.loop.last_loop_tick - VERSION_TX_MS);
     app.brakes.bps_periodic.set_start(app.loop.last_loop_tick);
-    app.rtd.buzzer_timer.set_start(app.loop.last_loop_tick - RTD_BUZZER_MS);
+    
+    rtd_start_buzzer(&app.rtd, app.loop.last_loop_tick - RTD_BUZZER_MS);
 }
 
 static loop_timing_t timing_update(loop_state_t& loop) {
@@ -277,30 +268,6 @@ static control_inputs_t read_inputs(control_state_t& control_state) {
     return controls;
 }
 
-static rtd_status_t rtd_compute(
-    const rtd_state_t& rtd,
-    const control_inputs_t& controls, 
-    const loop_timing_t& timing,
-    bool ready_pin_fresh,
-    bool rtd_raw
-) {
-    rtd_raw &= controls.brakes.brake_pressed;
-    
-    bool ready_to_drive = rtd.ready_to_drive;
-
-    if (rtd_debounce_update(rtd_raw, timing.dt_ms)) {
-        ready_to_drive = true;
-    }
-
-    ready_to_drive &= ready_pin_fresh;
-    bool rtd_rising = ready_to_drive && !rtd.ready_to_drive;
-
-    return rtd_status_t{
-        .ready_to_drive = ready_to_drive,
-        .rtd_rising = rtd_rising
-    };
-}
-
 static void rtd_update(
     rtd_state_t& rtd,
     const control_inputs_t& controls, 
@@ -312,15 +279,15 @@ static void rtd_update(
     );
 
     rtd_status_t rtd_status = rtd_compute(
-        rtd,
-        controls,
-        timing,
+        &rtd,
+        &controls,
         ready_pin_fresh,
-        rtd_raw
+        rtd_raw,
+        timing.dt_ms
     );
 
     if (rtd_status.rtd_rising) {
-        rtd.buzzer_timer.set_start(timing.tick_ms);
+        rtd_start_buzzer(&rtd, timing.tick_ms);
     }
 
     HAL_GPIO_WritePin(
@@ -329,7 +296,7 @@ static void rtd_update(
         rtd_status.ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
     );
 
-    const bool buzz = rtd_status.ready_to_drive && !rtd.buzzer_timer.timer_expired(timing.tick_ms);
+    const bool buzz = rtd_buzz(&rtd, timing.tick_ms);
     
     HAL_GPIO_WritePin(
         PIN_RTD_BUZZER_PORT, 
