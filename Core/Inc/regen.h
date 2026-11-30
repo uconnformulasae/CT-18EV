@@ -16,6 +16,7 @@
 
 /* Regen torque at REGEN_RPM_MAX (Nm) */
 #define REGEN_PEAK_NM 100.0f
+#define REGEN_PEAK_NM_X10 REGEN_PEAK_NM*10
 
 /* Slew below BAND (0.1 Nm), rates in 0.1 Nm/ms */
 #define REGEN_SLEW_BAND 100
