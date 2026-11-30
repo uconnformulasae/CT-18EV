@@ -186,7 +186,7 @@ void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const
 }
 
 control_inputs_t control_read_inputs(const control_state_t* self) {
-    control_inputs_t controls{};
+    control_inputs_t controls;
 
     adc_update();
     controls.adcs.tps1_adc = adc_tps1();
@@ -195,12 +195,12 @@ control_inputs_t control_read_inputs(const control_state_t* self) {
 
     controls.throttle = control_throttle(
         self,
-        static_cast<float>(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
-        static_cast<float>(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
+        (float)(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
+        (float)(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
     );
 
     controls.brakes = control_brakes(
-        static_cast<float>(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT)
+        (float)(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT)
     );
 
     return controls;
