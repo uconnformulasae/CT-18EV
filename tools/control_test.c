@@ -6,11 +6,13 @@
 #include <math.h>
 
 #include "../Core/Src/control.c"
+#include "control.h"
 
 #define STEP_MS 5u
 
 static int failures = 0;
 static int checks = 0;
+static control_state_t control;
 
 static void check(int cond, const char *what)
 {

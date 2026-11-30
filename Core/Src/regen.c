@@ -108,3 +108,11 @@ void regen_pack_debug(const regen_state_t* self, uint8_t *d)
 float regen_get_max_nm(const regen_state_t* self) {
     return self->max_nm;
 }
+
+bool regen_get_limits_live(const regen_state_t* self) {
+    return self->limits_live;
+}
+
+bool regen_get_cut(const regen_state_t* self) {
+    return self->cut;
+}
