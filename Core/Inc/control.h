@@ -50,7 +50,7 @@ typedef struct  {
 void control_init(control_state_t *c);
 
 /* Calibrate APPS voltages and check them (T.4.2) */
-control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v);
+control_throttle_t control_throttle(const control_state_t *c, float tps1_v, float tps2_v);
 
 control_brakes_t control_brakes(float bps);
 

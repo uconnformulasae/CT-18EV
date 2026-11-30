@@ -1,5 +1,6 @@
 #include "control.h"
 #include "config.h"
+#include "adc.h"
 #include <math.h>
 
 void control_init(control_state_t *c)
@@ -23,7 +24,7 @@ static float iir(float *avg, float x)
     return *avg;
 }
 
-control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v)
+control_throttle_t control_throttle(const control_state_t *c, float tps1_v, float tps2_v)
 {
     control_throttle_t p;
 
