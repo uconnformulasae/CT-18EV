@@ -44,5 +44,7 @@ int32_t regen_update(regen_state_t* self, int32_t drive_torque, uint32_t motor_s
 void regen_pack_debug(const regen_state_t* self, uint8_t *d);
 
 float regen_get_max_nm(const regen_state_t* self);
+bool regen_get_limits_live(const regen_state_t* self);
+bool regen_get_cut(const regen_state_t* self);
 
 #endif /* REGEN_H */
