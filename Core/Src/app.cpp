@@ -102,6 +102,9 @@ struct app_state_t {
     version_state_t version{};
 };
 
+timer_t timer;
+timer_init(&timer, 50);
+
 static volatile isr_state_t isr_state{};
 static app_state_t app{};
 
