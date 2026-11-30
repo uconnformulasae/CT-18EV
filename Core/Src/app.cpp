@@ -509,7 +509,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     app.seen_control = snap.control_ticks;
 
     const loop_timing_t timing = timing_update(app.loop);
-    const control_inputs_t inputs = control_read_inputs(app.control);
+    const control_inputs_t inputs = control_read_inputs(&app.control);
     
     const bool ready_pin_fresh = (
         snap.ready_pin_seen && 
