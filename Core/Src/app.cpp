@@ -91,6 +91,7 @@ struct app_state_t {
     uint32_t seen_print = 0;
     
     rtd_state_t rtd{};
+    regen_state_t regen{};
     inverter_state_t inverter{};
     control_state_t control{};
     brakes_state_t brakes{};
@@ -215,7 +216,7 @@ void app_init(CAN_HandleTypeDef* hcan) {
 	can_tx_init();
 
     if constexpr (REGEN_ENABLE) {
-        regen_init();
+        regen_init(&app.regen);
     }
 
     bms_limits_init();
@@ -343,6 +344,7 @@ static int32_t compute_torque(
             launch_control_enable;
 
         torque_request = regen_update(
+            &app.regen,
             torque_request, 
             snap.motor_speed, 
             inputs.throttle.tps,
@@ -445,7 +447,7 @@ static void send_debug_limits(const bms_limits_t& lim, uint32_t motor_speed) {
 
     int32_t regen_max_nm = 0;
     if constexpr (REGEN_ENABLE) {
-        regen_max_nm = static_cast<int32_t>(10.0f * regen_get_debug()->max_nm);
+        regen_max_nm = static_cast<int32_t>(10.0f * regen_get_max_nm(&app.regen));
     }
 
     control_pack_limits(
@@ -460,7 +462,7 @@ static void send_debug_limits(const bms_limits_t& lim, uint32_t motor_speed) {
 
 static void send_debug_regen() {
     uint8_t tx_data[REGEN_DEBUG_DLC];
-    regen_pack_debug(tx_data);
+    regen_pack_debug(&app.regen, tx_data);
     can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
