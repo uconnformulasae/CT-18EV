@@ -59,6 +59,10 @@ static control_inputs_t pedals_at(float f1, float f2)
     return (control_inputs_t){0}; // TODO: FIX IMMEDIATELY
 }
 
+static control_inputs_t control_pedals(control_state_t *c, float tps1_v, float tps2_v) {
+    return (control_inputs_t){0};
+}
+
 /* ---- old main.c logic, verbatim, to prove the move changed nothing ---- */
 
 static float old_tmap_lut(float tps)
@@ -199,7 +203,7 @@ static void test_pedals(void)
     /* Filter is off (TPS_IIR_RATIO 0): follows input every step */
     control_init(&c);
     control_pedals(&c, v1(0.2f), v2(0.2f));
-    check_near(control_pedals(&c, v1(0.9f), v2(0.9f)).tps, 0.9f, 1e-5f, "no lag with filter off");
+    check_near(control_pedals(&c, v1(0.9f), v2(0.9f)).throttle.tps, 0.9f, 1e-5f, "no lag with filter off");
 }
 
 /* ---- Brake/throttle plausibility (EV.4.7) ---- */

@@ -184,3 +184,24 @@ void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const
                      ((lim->why & BMS_LIMITS_WHY_COUNTER) ? CONTROL_LIMITS_COUNTER : 0));
     d[7] = 0x00;
 }
+
+control_inputs_t control_read_inputs(const control_state_t* self) {
+    control_inputs_t controls{};
+
+    adc_update();
+    controls.adcs.tps1_adc = adc_tps1();
+    controls.adcs.tps2_adc = adc_tps2();
+    controls.adcs.bps_adc = adc_bps();
+
+    controls.throttle = control_throttle(
+        self,
+        static_cast<float>(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
+        static_cast<float>(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
+    );
+
+    controls.brakes = control_brakes(
+        static_cast<float>(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT)
+    );
+
+    return controls;
+}
