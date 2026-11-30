@@ -36,7 +36,7 @@ adc_test: adc_test.c ../Core/Src/adc.c ../Core/Inc/adc.h
 	$(CC) $(CFLAGS) -DADC_HOST -o $@ adc_test.c $(LDLIBS)
 
 # rtd takes elapsed time from the caller, so it needs no shim.
-rtd_test: rtd_test.c ../Core/Src/rtd.c ../Core/Inc/rtd.h
+rtd_test: rtd_test.c ../Core/Src/rtd.c ../Core/Inc/rtd.h ../Core/Inc/timer.h ../Core/Src/timer.c
 	$(CC) $(CFLAGS) -o $@ rtd_test.c $(LDLIBS)
 
 # can_tx reaches the HAL for the mailboxes; CAN_TX_HOST swaps in a fake one.
@@ -45,11 +45,11 @@ can_tx_test: can_tx_test.c ../Core/Src/can_tx.c ../Core/Inc/can_tx.h
 
 # regen_test also runs bms_limits, whose critical sections BMS_LIMITS_HOST stubs.
 regen_test: regen_test.c ../Core/Src/regen.c ../Core/Inc/regen.h ../Core/Inc/config.h ../Core/Src/bms_limits.c ../Core/Inc/bms_limits.h ../Core/Inc/car_limits.h
-	$(CC) $(CFLAGS) -DBMS_LIMITS_HOST -o $@ regen_test.c $(LDLIBS)
+	$(CC) $(CFLAGS) -DBMS_LIMITS_HOST -DREGEN_ENABLE=1 -o $@ regen_test.c $(LDLIBS)
 
 # Same module with REGEN_ENABLE 0, the passthrough build.
 regen_off_test: regen_off_test.c ../Core/Src/regen.c ../Core/Inc/regen.h ../Core/Inc/config.h ../Core/Inc/bms_limits.h ../Core/Inc/car_limits.h
-	$(CC) $(CFLAGS) -o $@ regen_off_test.c $(LDLIBS)
+	$(CC) $(CFLAGS) -DREGEN_ENABLE=0 -o $@ regen_off_test.c $(LDLIBS)
 
 # control takes inputs and elapsed time from the caller, so it needs no shim.
 control_test: control_test.c ../Core/Src/control.c ../Core/Inc/control.h ../Core/Inc/config.h ../Core/Inc/bms_limits.h ../Core/Inc/car_limits.h

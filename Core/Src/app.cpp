@@ -102,8 +102,6 @@ struct app_state_t {
     version_state_t version{};
 };
 
-timer_t timer;
-
 static volatile isr_state_t isr_state{};
 static app_state_t app{};
 
@@ -224,8 +222,6 @@ void app_init(CAN_HandleTypeDef* hcan) {
 }
 
 void app_start() {
-	timer_init(&timer, 50);
-
     app.inverter.heartbeat_counter = 0;
     app.loop.last_loop_tick = HAL_GetTick();
 

@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#undef REGEN_ENABLE
-#define REGEN_ENABLE 1
+//#undef REGEN_ENABLE
+//#define REGEN_ENABLE 1
 
 #include "../Core/Src/regen.c"
 #include "../Core/Src/bms_limits.c"
