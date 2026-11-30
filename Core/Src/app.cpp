@@ -93,6 +93,8 @@ struct app_state_t {
     
     rtd_state_t rtd{};
     regen_state_t regen{};
+    bms_state_t bms{};
+
     inverter_state_t inverter{};
     control_state_t control{};
     brakes_state_t brakes{};
@@ -163,7 +165,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 		isr_state.motor_speed = (motor_speed_raw > 0) ? (uint32_t) motor_speed_raw : 0u;
 		isr_state.motor_speed_tick = HAL_GetTick();
 	} else if (rx_header.StdId == CAN_ID_RX_BMS_LIMITS) {
-		bms_limits_feed(rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
+		bms_limits_feed(&app.bms, rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
 	}
 }
 
@@ -215,7 +217,7 @@ void app_init(CAN_HandleTypeDef* hcan) {
         regen_init(&app.regen);
     }
 
-    bms_limits_init();
+    bms_limits_init(&app.bms);
     control_init(&app.control);
 }
 
@@ -541,7 +543,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     );
 
     const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, ready_pin_fresh);
-    const bms_limits_t lim = bms_limits_get(timing.tick_ms);
+    const bms_limits_t lim = bms_limits_get(&app.bms, timing.tick_ms);
     
     const int32_t torque_request = compute_torque(
         lim,
