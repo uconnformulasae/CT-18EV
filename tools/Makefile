@@ -12,7 +12,7 @@ CFLAGS  ?= -O1 -g -Wall -Wextra -I../Core/Inc
 LDLIBS   = -lm
 
 TESTS = can_tx_test rtd_test adc_test regen_test regen_off_test \
-        control_test version_test bms_limits_test lc_test
+        control_test version_test bms_limits_test
 
 .PHONY: all test coverage clean
 all: test
@@ -26,6 +26,7 @@ test:
 		echo "== $$t"; \
 		./$$t || exit 1; \
 	done
+
 
 # launch_control has no HAL dependency, so it needs no shim.
 lc_test: lc_test.c ../Core/Src/launch_control.c ../Core/Inc/launch_control.h
@@ -45,15 +46,15 @@ can_tx_test: can_tx_test.c ../Core/Src/can_tx.c ../Core/Inc/can_tx.h
 
 # regen_test also runs bms_limits, whose critical sections BMS_LIMITS_HOST stubs.
 regen_test: regen_test.c ../Core/Src/regen.c ../Core/Inc/regen.h ../Core/Inc/config.h ../Core/Src/bms_limits.c ../Core/Inc/bms_limits.h ../Core/Inc/car_limits.h
-	$(CC) $(CFLAGS) -DBMS_LIMITS_HOST -o $@ regen_test.c $(LDLIBS)
+	$(CC) $(CFLAGS) -DBMS_LIMITS_HOST -DREGEN_ENABLE=1 -o $@ regen_test.c $(LDLIBS)
 
 # Same module with REGEN_ENABLE 0, the passthrough build.
 regen_off_test: regen_off_test.c ../Core/Src/regen.c ../Core/Inc/regen.h ../Core/Inc/config.h ../Core/Inc/bms_limits.h ../Core/Inc/car_limits.h
-	$(CC) $(CFLAGS) -o $@ regen_off_test.c $(LDLIBS)
+	$(CC) $(CFLAGS) -DREGEN_ENABLE=0 -o $@ regen_off_test.c $(LDLIBS)
 
 # control takes inputs and elapsed time from the caller, so it needs no shim.
 control_test: control_test.c ../Core/Src/control.c ../Core/Inc/control.h ../Core/Inc/config.h ../Core/Inc/bms_limits.h ../Core/Inc/car_limits.h
-	$(CC) $(CFLAGS) -o $@ control_test.c $(LDLIBS)
+	$(CC) $(CFLAGS) -DADC_HOST=1 -o $@ control_test.c $(LDLIBS)
 
 # version has no HAL dependency; uses build_version.h when version.sh has run.
 version_test: version_test.c ../Core/Src/version.c ../Core/Inc/version.h

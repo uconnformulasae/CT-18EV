@@ -95,4 +95,6 @@ void control_pack_bps(uint8_t *d, float psi, uint16_t adc, uint8_t pressed, uint
    0.1 Nm; DPL in use, 0.1 kW [4:5]; little endian, saturating; CONTROL_LIMITS_* [6] */
 void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const bms_limits_t *lim);
 
+control_inputs_t control_read_inputs(control_state_t* self);
+
 #endif /* CONTROL_H */

@@ -246,27 +246,6 @@ static loop_timing_t timing_update(loop_state_t& loop) {
     };
 }
 
-static control_inputs_t read_inputs(control_state_t& control_state) {
-    control_inputs_t controls{};
-
-    adc_update();
-    controls.adcs.tps1_adc = adc_tps1();
-    controls.adcs.tps2_adc = adc_tps2();
-    controls.adcs.bps_adc = adc_bps();
-
-    controls.throttle = control_throttle(
-        &control_state,
-        static_cast<float>(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
-        static_cast<float>(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
-    );
-
-    controls.brakes = control_brakes(
-        static_cast<float>(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT)
-    );
-
-    return controls;
-}
-
 static void rtd_update(
     rtd_state_t& rtd,
     const control_inputs_t& controls, 
@@ -530,7 +509,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     app.seen_control = snap.control_ticks;
 
     const loop_timing_t timing = timing_update(app.loop);
-    const control_inputs_t inputs = read_inputs(app.control);
+    const control_inputs_t inputs = control_read_inputs(&app.control);
     
     const bool ready_pin_fresh = (
         snap.ready_pin_seen && 
