@@ -319,6 +319,7 @@ static int32_t apply_safety_gate(int32_t torque, const vehicle_status_t& status)
 }
 
 static int32_t compute_torque(
+    regen_state_t& regen,
     const bms_limits_t& lim,
     const control_inputs_t& inputs, 
     const vehicle_status_t& status,
@@ -342,7 +343,7 @@ static int32_t compute_torque(
             launch_control_enable;
 
         torque_request = regen_update(
-            &app.regen,
+            &regen,
             torque_request, 
             snap.motor_speed, 
             inputs.throttle.tps,
@@ -440,12 +441,12 @@ static void send_debug_loop(uint32_t loop_dt_max_ms) {
     can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
 }
 
-static void send_debug_limits(const bms_limits_t& lim, uint32_t motor_speed) {
+static void send_debug_limits(const bms_limits_t& lim, const regen_state_t& regen, uint32_t motor_speed) {
     uint8_t tx_data[8];
 
     int32_t regen_max_nm = 0;
     if constexpr (REGEN_ENABLE) {
-        regen_max_nm = static_cast<int32_t>(10.0f * regen_get_max_nm(&app.regen));
+        regen_max_nm = static_cast<int32_t>(10.0f * regen_get_max_nm(&regen));
     }
 
     control_pack_limits(
@@ -458,9 +459,9 @@ static void send_debug_limits(const bms_limits_t& lim, uint32_t motor_speed) {
     can_tx_send(CAN_ID_TX_LIMITS, tx_data, 8);
 }
 
-static void send_debug_regen() {
+static void send_debug_regen(const regen_state_t& regen) {
     uint8_t tx_data[REGEN_DEBUG_DLC];
-    regen_pack_debug(&app.regen, tx_data);
+    regen_pack_debug(&regen, tx_data);
     can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
@@ -470,6 +471,7 @@ static void send_telemetry(
     const vehicle_status_t& status,
     const loop_state_t& loop,
     const rtd_state_t& rtd,
+    const regen_state_t& regen,
     const bms_limits_t& lim,
     const isr_state_t& snap,
     uint8_t reset_cause
@@ -477,10 +479,10 @@ static void send_telemetry(
     send_debug_controls(inputs, status, snap);
     send_debug_rtd(rtd.ready_to_drive, reset_cause);
     send_debug_loop(loop.loop_dt_max_ms);
-    send_debug_limits(lim, snap.motor_speed);
+    send_debug_limits(lim, regen, snap.motor_speed);
 
     if constexpr (REGEN_ENABLE) {
-        send_debug_regen();
+        send_debug_regen(regen);
     }
 }
 
@@ -544,8 +546,9 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
 
     const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, ready_pin_fresh);
     const bms_limits_t lim = bms_limits_get(&app.bms, timing.tick_ms);
-    
+
     const int32_t torque_request = compute_torque(
+        app.regen,
         lim,
         inputs,
         status,
@@ -573,7 +576,7 @@ void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     );
 
     if (snap.print_ticks != app.seen_print) {
-        send_telemetry(inputs, status, app.loop, app.rtd, lim, snap, reset_cause);
+        send_telemetry(inputs, status, app.loop, app.rtd, app.regen, lim, snap, reset_cause);
         app.seen_print = snap.print_ticks;
     }
 

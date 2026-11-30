@@ -85,4 +85,6 @@ bms_limits_t bms_limits_get(const bms_state_t* self, uint32_t tick)
         out.limp = 1u;
         out.why = (uint8_t)(BMS_LIMITS_WHY_STALE | why);
     }
+
+    return out;
 }
