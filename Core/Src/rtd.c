@@ -63,7 +63,7 @@ rtd_status_t rtd_compute(
     };
 }
 
-void rtd_start_buzzer(rtd_state_t* self, uint32_t start_ms) {
+void rtd_buzzer_timer_set_start(rtd_state_t* self, uint32_t start_ms) {
     timer_set_start(&self->buzz_timer, start_ms);
 }
 

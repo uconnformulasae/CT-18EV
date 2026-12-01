@@ -39,7 +39,7 @@ rtd_status_t rtd_compute(
     uint32_t dt_ms
 );
 
-void rtd_start_buzzer(rtd_state_t* self, uint32_t start_ms);
+void rtd_buzzer_timer_set_start(rtd_state_t* self, uint32_t start_ms);
 bool rtd_buzz(const rtd_state_t* self, uint32_t tick_ms);
 
 #endif /* RTD_H */

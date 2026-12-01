@@ -228,7 +228,7 @@ void app_start() {
     app.version.version_periodic.set_start(app.loop.last_loop_tick - VERSION_TX_MS);
     app.brakes.bps_periodic.set_start(app.loop.last_loop_tick);
     
-    rtd_start_buzzer(&app.rtd, app.loop.last_loop_tick - RTD_BUZZER_MS);
+    rtd_buzzer_timer_set_start(&app.rtd, app.loop.last_loop_tick - RTD_BUZZER_MS);
 }
 
 static loop_timing_t timing_update(loop_state_t& loop) {
@@ -265,7 +265,7 @@ static void rtd_update(
     );
 
     if (rtd_status.rtd_rising) {
-        rtd_start_buzzer(&rtd, timing.tick_ms);
+        rtd_buzzer_timer_set_start(&rtd, timing.tick_ms);
     }
 
     HAL_GPIO_WritePin(
