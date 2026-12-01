@@ -4,9 +4,11 @@
 #include <string.h>
 
 #include "../Core/Src/bms_limits.c"
+#include "bms_limits.h"
 
 static int failures = 0;
 static int checks = 0;
+static bms_state_t bms;
 
 static void check(int cond, const char *what)
 {
@@ -36,13 +38,12 @@ static void frame(uint8_t counter, uint8_t flags, uint8_t version, uint32_t tick
     d[4] = flags;
     d[6] = counter;
     d[7] = version;
-    bms_limits_feed(d, 8u, tick);
+    bms_limits_feed(&bms, d, 8u, tick);
 }
 
 static bms_limits_t get(uint32_t tick)
 {
-    bms_limits_t o;
-    bms_limits_get(tick, &o);
+    bms_limits_t o = bms_limits_get(&bms, tick);
     return o;
 }
 
@@ -69,7 +70,7 @@ static void test_shared_vector(void)
 static void test_no_frame_is_limp(void)
 {
     printf("test_no_frame_is_limp\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     bms_limits_t o = get(5000u);
     check_eq(o.live, 0, "not live");
     check_eq(o.limp, 1, "limp");
@@ -81,7 +82,7 @@ static void test_no_frame_is_limp(void)
 static void test_good_frame_is_live_for_100ms(void)
 {
     printf("test_good_frame_is_live_for_100ms\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(7u, 0u, 1u, 1000u);
     bms_limits_t o = get(1000u);
     check_eq(o.live, 1, "live at 1000");
@@ -103,8 +104,8 @@ static void test_good_frame_is_live_for_100ms(void)
 static void test_short_frame_is_ignored(void)
 {
     printf("test_short_frame_is_ignored\n");
-    bms_limits_init();
-    bms_limits_feed(vector, 7u, 1000u);
+    bms_limits_init(&bms);
+    bms_limits_feed(&bms, vector, 7u, 1000u);
     bms_limits_t o = get(1000u);
     check_eq(o.live, 0, "DLC 7 ignored");
     check_eq(o.why, BMS_LIMITS_WHY_STALE, "no extra why");
@@ -113,7 +114,7 @@ static void test_short_frame_is_ignored(void)
 static void test_other_version_is_ignored(void)
 {
     printf("test_other_version_is_ignored\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(7u, 0u, 2u, 1000u);
     bms_limits_t o = get(1000u);
     check_eq(o.live, 0, "version 2 ignored");
@@ -127,7 +128,7 @@ static void test_other_version_is_ignored(void)
 static void test_repeated_counter_does_not_refresh(void)
 {
     printf("test_repeated_counter_does_not_refresh\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(7u, 0u, 1u, 1000u);
     frame(8u, 0u, 1u, 1020u);
     for (uint32_t t = 1040u; t <= 1200u; t += 20u) {
@@ -148,7 +149,7 @@ static void test_repeated_counter_does_not_refresh(void)
 static void test_counter_wraps(void)
 {
     printf("test_counter_wraps\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(255u, 0u, 1u, 1000u);
     frame(0u, 0u, 1u, 1020u);
     bms_limits_t o = get(1120u);
@@ -160,7 +161,7 @@ static void test_counter_wraps(void)
 static void test_tick_wraps(void)
 {
     printf("test_tick_wraps\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(7u, 0u, 1u, 0xFFFFFFC0u);
     bms_limits_t o = get(0x00000010u);
     check_eq(o.live, 1, "live across the tick wrap");
@@ -170,7 +171,7 @@ static void test_tick_wraps(void)
 static void test_frame_stamped_after_the_callers_tick_is_live(void)
 {
     printf("test_frame_stamped_after_the_callers_tick_is_live\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(7u, 0u, 1u, 1001u);
     bms_limits_t o = get(1000u);
     check_eq(o.live, 1, "live");
@@ -181,7 +182,7 @@ static void test_frame_stamped_after_the_callers_tick_is_live(void)
 static void test_limp_flag_in_a_fresh_frame(void)
 {
     printf("test_limp_flag_in_a_fresh_frame\n");
-    bms_limits_init();
+    bms_limits_init(&bms);
     frame(7u, CAR_LIMITS_FLAG_LIMP, 1u, 1000u);
     bms_limits_t o = get(1000u);
     check_eq(o.live, 1, "live");
