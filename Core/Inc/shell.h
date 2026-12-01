@@ -5,9 +5,9 @@
 extern "C" {
 #endif
 
-void app_init(CAN_HandleTypeDef* hcan);
-void app_start();
-void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause);
+void shell_init(CAN_HandleTypeDef* hcan);
+void shell_start(void);
+void shell_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause);
 
 //
 void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan);

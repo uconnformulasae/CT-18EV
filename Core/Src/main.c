@@ -23,7 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "config.h"
 #include "pinout.h"
-#include "entry.h"
+#include "shell.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -146,7 +146,7 @@ int main(void)
     MX_ADC3_Init();
 
     /* USER CODE BEGIN 2 */
-	app_init(&hcan);
+	shell_init(&hcan);
     /* USER CODE END 2 */
 
     /* Infinite loop */
@@ -155,14 +155,14 @@ int main(void)
     HAL_TIM_Base_Start_IT(&htim3);
     MX_IWDG_Init();
     
-    app_start();
+    shell_start();
     
     while (1)
     {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-        app_step(&hcan, &hiwdg, reset_cause);
+        shell_step(&hcan, &hiwdg, reset_cause);
     }
     /* USER CODE END 3 */
 }

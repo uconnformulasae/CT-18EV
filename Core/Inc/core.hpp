@@ -11,6 +11,7 @@ extern "C" {
 #include "version.h"
 }
 
+// TODO: make this a wrapper around soft_timer_t
 struct timed_event_t {
     uint32_t period_ms;
     uint32_t last_ms;
@@ -101,7 +102,7 @@ struct app_state_t {
 
 struct step_inputs_t {
     loop_timing_t timing;
-    control_inputs_t control_inputs;
+    control_inputs_t inputs;
     isr_state_t snap;
     bms_limits_t lim;
 
@@ -116,4 +117,4 @@ struct step_outputs_t {
 };
 
 // HAL-free core logic, runnable on host
-step_outputs_t app_step_core(app_state_t& app, const step_inputs_t& in);
+step_outputs_t core_step(app_state_t& app, const step_inputs_t& in);
