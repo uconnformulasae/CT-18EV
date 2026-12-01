@@ -502,8 +502,8 @@ static vehicle_status_t evaluate_status(
     };
 }
 
-void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
-    can_tx_pump(&app.can);
+void app_step(CAN_HandleTypeDef* hcan,IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
+    can_tx_pump(hcan, &app.can);
 
     if (isr_state.control_ticks == app.seen_control) return;
 
