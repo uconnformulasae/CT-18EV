@@ -1,5 +1,5 @@
-#include "app.h"
-#include "stm32f1xx_hal.h"
+#include "app.hpp"
+#include "entry.h"
 
 extern "C" {
 #include "config.h"
@@ -502,7 +502,7 @@ static vehicle_status_t evaluate_status(
     };
 }
 
-void app_step(CAN_HandleTypeDef* hcan,IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
+void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     can_tx_pump(hcan, &app.can);
 
     if (isr_state.control_ticks == app.seen_control) return;
