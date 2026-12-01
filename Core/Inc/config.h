@@ -83,8 +83,8 @@
 #define TORQUE_HIGH_SPEED_NM_X10 300.0f
 
 /* Ready to drive */
-#define RTD_TIMEOUT_MS 240
-#define RTD_BUZZER_MS 400
+#define RTD_TIMEOUT_MS 1800
+#define RTD_BUZZER_MS 1500
 
 /* Inverter disable debounce: fault must persist this long (ms) */
 #define DISABLE_DEBOUNCE_MS 50u

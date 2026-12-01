@@ -56,11 +56,15 @@ rtd_status_t rtd_compute(
 
     ready_to_drive &= ready_pin_fresh;
     bool rtd_rising = ready_to_drive && !rtd->ready_to_drive;
-
+    
     return (rtd_status_t) {
         .ready_to_drive = ready_to_drive,
         .rtd_rising = rtd_rising
     };
+}
+
+void rtd_set_ready(rtd_state_t* self, bool ready_to_drive) {
+    self->ready_to_drive = ready_to_drive;
 }
 
 void rtd_buzzer_timer_set_start(rtd_state_t* self, uint32_t start_ms) {
