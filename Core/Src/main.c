@@ -23,7 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "config.h"
 #include "pinout.h"
-#include "entry.h"
+#include "shell.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/

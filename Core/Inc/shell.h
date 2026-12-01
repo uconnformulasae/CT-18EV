@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 void app_init(CAN_HandleTypeDef* hcan);
-void app_start();
+void app_start(void);
 void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause);
 
 //
