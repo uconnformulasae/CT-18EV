@@ -399,21 +399,32 @@ static void test_pack_inverter(void)
     check_eq(d[5] >> 4, CAN_HEARTBEAT_MASK, "heartbeat top value");
 }
 
-/*
+
 static void test_pack_debug(void)
 {
     printf("test_pack_debug\n");
-    control_status_t s = {0};
+    control_inputs_t inputs;
+    
+    inputs.adcs.bps_adc = 0x0ABC;
+    inputs.adcs.tps1_adc = 0x0123;
+    inputs.adcs.tps2_adc = 0x0FFF;
+    inputs.throttle.tps1 = 0.25f;
+    inputs.throttle.tps2 = 0.999f;
+    inputs.throttle.tps = 0.5f;
+
     uint8_t d[8];
 
-    s.rtd_timeout = 7;
-    control.adcs.bps_adc = 0x0ABC;
-    control.adcs.tps1_adc = 0x0123;
-    control.adcs.tps2_adc = 0x0FFF;
-    control.throttle.tps1 = 0.25f;
-    control.throttle.tps2 = 0.999f;
-    control.throttle.tps = 0.5f;
-    control_pack_debug(d, &s);
+    control_pack_debug(
+        d, 
+        &inputs, 
+        7, 
+        0, 
+        0, 
+        0, 
+        0, 
+        0
+    );
+
     check_eq(d[0], 7, "rtd timeout");
     check_eq(d[1], 0xAB, "bps adc / 16");
     check_eq(d[2], 0x12, "tps1 adc / 16");
@@ -429,19 +440,28 @@ static void test_pack_debug(void)
     } bits[] = {{0, "disable"},  {1, "ready to drive"}, {2, "bse"},     {3, "tps1 oor"},
                 {4, "tps2 oor"}, {5, "disagree"},       {6, "enabled"}, {7, "lockout"}};
     for (int i = 0; i < 8; i++) {
-        control_status_t f = {0};
-        f.disable = bits[i].bit == 0;
-        f.ready_to_drive = bits[i].bit == 1;
-        f.bse = bits[i].bit == 2;
-        f.pedals.tps1_oor = bits[i].bit == 3;
-        f.pedals.tps2_oor = bits[i].bit == 4;
-        f.pedals.tps_disagree = bits[i].bit == 5;
-        f.inverter_enabled = bits[i].bit == 6;
-        f.inverter_lockout = bits[i].bit == 7;
-        control_pack_debug(d, &f);
+        control_inputs_t f;
+        bool should_disable_inverter = bits[i].bit == 0;
+        bool ready_to_drive = bits[i].bit == 1;
+        bool bse_error = bits[i].bit == 2;
+        f.throttle.tps1_oor = bits[i].bit == 3;
+        f.throttle.tps2_oor = bits[i].bit == 4;
+        f.throttle.tps_disagree = bits[i].bit == 5;
+        bool inverter_enabled = bits[i].bit == 6;
+        bool inverter_lockout = bits[i].bit == 7;
+        control_pack_debug(
+            d, 
+            &f, 
+            0,
+            inverter_lockout,
+            inverter_enabled,
+            bse_error,
+            ready_to_drive,
+            should_disable_inverter
+        );
         check_eq(d[4], 1 << bits[i].bit, bits[i].name);
     }
-}*/
+}
 
 static void test_pack_bps(void)
 {
@@ -516,7 +536,7 @@ int main(void)
     test_torque_limit();
     test_power_limit();
     test_pack_inverter();
-    //test_pack_debug();
+    test_pack_debug();
     test_pack_bps();
     test_pack_limits();
 

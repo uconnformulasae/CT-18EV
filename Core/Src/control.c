@@ -133,11 +133,11 @@ void control_pack_debug(
     uint8_t *buf, 
     const control_inputs_t *controls, 
     uint8_t rtd_timeout, 
-    uint8_t inverter_lockout, 
-    uint8_t inverter_enabled,
-    uint8_t bse_error,
-    uint8_t ready_to_drive,
-    uint8_t should_disable_inverter
+    bool inverter_lockout, 
+    bool inverter_enabled,
+    bool bse_error,
+    bool ready_to_drive,
+    bool should_disable_inverter
 ) {
     buf[0] = rtd_timeout;
     buf[1] = (controls->adcs.bps_adc >> 4) & 0xFF;
