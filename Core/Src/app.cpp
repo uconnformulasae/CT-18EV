@@ -512,7 +512,7 @@ void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
 
-    step_outputs_t out = app_step_core(app, snap, step_inputs_t{
+    step_outputs_t out = app_step_core(app, step_inputs_t{
         .timing = timing,
         .control_inputs = inputs,
         .snap = snap,

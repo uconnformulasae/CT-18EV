@@ -37,7 +37,7 @@ adc_test: adc_test.c ../Core/Src/adc.c ../Core/Inc/adc.h
 	$(CC) $(CFLAGS) -DADC_HOST -o $@ adc_test.c $(LDLIBS)
 
 # rtd takes elapsed time from the caller, so it needs no shim.
-rtd_test: rtd_test.c ../Core/Src/rtd.c ../Core/Inc/rtd.h ../Core/Inc/timer.h ../Core/Src/timer.c
+rtd_test: rtd_test.c ../Core/Src/rtd.c ../Core/Inc/rtd.h ../Core/Inc/soft_timer.h ../Core/Src/soft_timer.c
 	$(CC) $(CFLAGS) -o $@ rtd_test.c $(LDLIBS)
 
 # can_tx reaches the HAL for the mailboxes; CAN_TX_HOST swaps in a fake one.

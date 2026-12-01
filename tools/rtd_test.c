@@ -2,7 +2,7 @@
 
 #include <stdio.h>
 
-#include "../Core/Src/timer.c"
+#include "../Core/Src/soft_timer.c"
 #include "../Core/Src/rtd.c"
 #include "rtd.h"
 
