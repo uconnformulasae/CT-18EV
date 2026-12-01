@@ -113,7 +113,6 @@ struct step_inputs_t {
 struct step_outputs_t {
     int32_t torque_request;
     rtd_outputs_t rtd_outputs;
-    can_queue_t& can_queue;
 };
 
 // HAL-free core logic, runnable on host

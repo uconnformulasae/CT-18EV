@@ -1,5 +1,4 @@
 #include "rtd.h"
-#include "timer.h"
 #include "config.h"
 
 #define HOLD_MAX_SCALED  ((int32_t)RTD_DEBOUNCE_MAX_MS * RTD_DEBOUNCE_FALL_DEN)
@@ -9,7 +8,7 @@ void rtd_init(rtd_state_t* self)
 {
     self->hold_scaled = 0;
     self->ready_to_drive = 0;
-    timer_init(&self->buzz_timer, RTD_BUZZER_MS);
+    soft_timer_init(&self->buzz_timer, RTD_BUZZER_MS);
 }
 
 uint8_t rtd_debounce_update(rtd_state_t* self, uint8_t held, uint32_t dt_ms)
@@ -68,9 +67,9 @@ void rtd_set_ready(rtd_state_t* self, bool ready_to_drive) {
 }
 
 void rtd_buzzer_timer_set_start(rtd_state_t* self, uint32_t start_ms) {
-    timer_set_start(&self->buzz_timer, start_ms);
+    soft_timer_set_start(&self->buzz_timer, start_ms);
 }
 
 bool rtd_buzz(const rtd_state_t* self, uint32_t tick_ms) {
-    return self->ready_to_drive && !timer_check_oneshot(&self->buzz_timer, tick_ms);
+    return self->ready_to_drive && !soft_timer_check_oneshot(&self->buzz_timer, tick_ms);
 }
