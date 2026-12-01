@@ -1007,6 +1007,18 @@ static void test_rtd_requires_brake(void)
     check(sim.out.rtd_outputs.light_on, "brake + button enters RTD");
 }
 
+static void test_rtd_blocked_by_throttle()
+{
+    printf("test_rtd_blocked_by_throttle\n");
+    sim_init(START_TICK);
+
+    /* RTD not entered if throttle is held */
+    sim.in.rtd_button = true;
+    set_pedals(0.5f, true);
+    run(3000);
+    check(!sim.out.rtd_outputs.light_on, "throttle prevents RTD arming");
+}
+
 static void test_rtd_glitch(void)
 {
     printf("test_rtd_glitch\n");
