@@ -24,6 +24,11 @@ typedef struct {
     bool rtd_rising;
 } rtd_status_t;
 
+typedef struct {
+    bool buzzer_on;
+    bool light_on;
+} rtd_outputs_t;
+
 void rtd_init(rtd_state_t* self);
 
 /* Update RTD debounce. Returns 1 once latched. */

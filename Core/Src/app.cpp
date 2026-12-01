@@ -15,95 +15,6 @@ extern "C" {
 
 #include <algorithm>
 
-volatile bool launch_control_enable = false;
-
-struct timed_event_t {
-    uint32_t period_ms;
-    uint32_t last_ms;
-    
-    timed_event_t(uint32_t period_ms) : period_ms(period_ms) {
-
-    }
-
-    void set_start(uint32_t now_ms) {
-        last_ms = now_ms;
-    }
-
-    bool periodic_due(uint32_t now_ms) { 
-        if (now_ms - last_ms < period_ms) return false;
-        last_ms = now_ms;
-        return true;
-    }
-
-    bool timer_expired(uint32_t now_ms) const { 
-        return now_ms - last_ms >= period_ms; 
-    }
-};
-
-struct inverter_state_t {
-    uint8_t heartbeat_counter = 0;
-};
-
-struct brakes_state_t {
-    timed_event_t bps_periodic{BPS_TX_MS};
-};
-
-struct loop_state_t {
-    /* Worst control loop period (ms) */
-    uint32_t loop_dt_max_ms = 0;
-    uint32_t last_loop_tick = 0;
-};
-
-struct version_state_t {
-    timed_event_t version_periodic{VERSION_TX_MS};
-};
-
-struct loop_timing_t { 
-    uint32_t tick_ms; 
-    uint32_t dt_ms; 
-};
-
-struct vehicle_status_t {
-    bool ready_pin_fresh;
-    bool ready_to_drive;
-    bool bse_error;
-    bool any_faults;
-    bool should_disable_inverter;
-};
-
-// written in ISRs, read in app_step
-struct isr_state_t {  
-    uint32_t motor_speed = 0;
-    uint32_t motor_speed_tick = 0;
-
-    bool inverter_enabled = 0;
-    bool inverter_lockout = 1;
-
-    uint32_t control_ticks = 0;
-    uint32_t print_ticks = 0;
-
-    bool ready_pin_seen = 0;
-    uint32_t last_ready_pin_ms = 0;
-};
-
-// bookkeeping for loop only, doesn't need volatile
-struct app_state_t {
-    uint32_t seen_control = 0;
-    uint32_t seen_print = 0;
-    
-    can_queue_t can{};
-
-    rtd_state_t rtd{};
-    regen_state_t regen{};
-    bms_state_t bms{};
-
-    inverter_state_t inverter{};
-    control_state_t control{};
-    brakes_state_t brakes{};
-    loop_state_t loop{};
-    version_state_t version{};
-};
-
 static volatile isr_state_t isr_state{};
 static app_state_t app{};
 
@@ -233,8 +144,8 @@ void app_start() {
     rtd_buzzer_timer_set_start(&app.rtd, app.loop.last_loop_tick - RTD_BUZZER_MS);
 }
 
-static loop_timing_t timing_update(loop_state_t& loop) {
-    const uint32_t loop_tick = HAL_GetTick();
+static loop_timing_t timing_update(uint32_t now_ms, loop_state_t& loop) {
+    const uint32_t loop_tick = now_ms;
     const uint32_t loop_dt_ms = loop_tick - loop.last_loop_tick;
     loop.last_loop_tick = loop_tick;
 
@@ -248,15 +159,14 @@ static loop_timing_t timing_update(loop_state_t& loop) {
     };
 }
 
-static void rtd_update(
+static rtd_outputs_t rtd_update(
     rtd_state_t& rtd,
     const control_inputs_t& controls, 
     const loop_timing_t& timing,
-    bool ready_pin_fresh
+    bool ready_pin_fresh,
+    bool rtd_raw
 ) {
-    bool rtd_raw = (
-        HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
-    );
+    rtd_outputs_t rtd_outputs;
 
     rtd_status_t rtd_status = rtd_compute(
         &rtd,
@@ -270,21 +180,11 @@ static void rtd_update(
         rtd_buzzer_timer_set_start(&rtd, timing.tick_ms);
     }
 
-    HAL_GPIO_WritePin(
-        PIN_RTD_LIGHT_PORT, 
-        PIN_RTD_LIGHT, 
-        rtd_status.ready_to_drive ? GPIO_PIN_SET : GPIO_PIN_RESET
-    );
-
-    const bool buzz = rtd_buzz(&rtd, timing.tick_ms);
-    
-    HAL_GPIO_WritePin(
-        PIN_RTD_BUZZER_PORT, 
-        PIN_RTD_BUZZER, 
-        buzz ? GPIO_PIN_SET : GPIO_PIN_RESET
-    );
-
+    rtd_outputs.light_on = rtd_status.ready_to_drive;
+    rtd_outputs.buzzer_on = rtd_buzz(&rtd, timing.tick_ms);
     rtd.ready_to_drive = rtd_status.ready_to_drive;
+
+    return rtd_outputs;
 }
 
 static int32_t apply_safety_gate(int32_t torque, const vehicle_status_t& status) {
@@ -502,40 +402,31 @@ static vehicle_status_t evaluate_status(
     };
 }
 
-void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
-    can_tx_pump(hcan, &app.can);
-
-    if (isr_state.control_ticks == app.seen_control) return;
-
-    const isr_state_t snap = take_isr_snapshot();
-    app.seen_control = snap.control_ticks;
-
-    const loop_timing_t timing = timing_update(app.loop);
-    const control_inputs_t inputs = control_read_inputs(&app.control);
-    
+step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const step_inputs_t& in) {
     const bool ready_pin_fresh = (
         snap.ready_pin_seen && 
-        (timing.tick_ms - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
+        (in.timing.tick_ms - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
     );
     
-    rtd_update(
+    rtd_outputs_t rtd_outputs = rtd_update(
         app.rtd, 
-        inputs, 
-        timing,
-        ready_pin_fresh
+        in.control_inputs, 
+        in.timing,
+        ready_pin_fresh,
+        in.rtd_button
     );
 
-    const vehicle_status_t status = evaluate_status(app.rtd, app.control, inputs, timing, ready_pin_fresh);
-    const bms_limits_t lim = bms_limits_get(&app.bms, timing.tick_ms);
+    const vehicle_status_t status = evaluate_status(app.rtd, app.control, in.control_inputs, in.timing, ready_pin_fresh);
+    const bms_limits_t lim = in.lim;
 
     const int32_t torque_request = compute_torque(
         app.regen,
         lim,
-        inputs,
+        in.control_inputs,
         status,
         snap,
-        timing,
-        launch_control_enable
+        in.timing,
+        false
     );
 
     update_inverter(
@@ -547,19 +438,64 @@ void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_
 
     update_brakes(
         app.brakes, 
-        inputs, 
-        timing.tick_ms
+        in.control_inputs, 
+        in.timing.tick_ms
     );
 
     update_version(
         app.version,
-        timing.tick_ms
+        in.timing.tick_ms
     );
 
     if (snap.print_ticks != app.seen_print) {
-        send_telemetry(inputs, status, app.loop, app.rtd, app.regen, lim, snap, reset_cause);
+        send_telemetry(in.control_inputs, status, app.loop, app.rtd, app.regen, lim, snap, in.reset_cause);
         app.seen_print = snap.print_ticks;
     }
+
+    return step_outputs_t {
+        .torque_request = torque_request,
+        .rtd_outputs = rtd_outputs,
+        .can_queue = app.can
+    };
+}
+
+void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
+    can_tx_pump(hcan, &app.can);
+
+    if (isr_state.control_ticks == app.seen_control) return;
+
+    const isr_state_t snap = take_isr_snapshot();
+    app.seen_control = snap.control_ticks;
+
+    const loop_timing_t timing = timing_update(HAL_GetTick(), app.loop);
+    const control_inputs_t inputs = control_read_inputs(&app.control);
+    const bms_limits_t lim = bms_limits_get(&app.bms, timing.tick_ms);
+
+    bool rtd_raw = (
+        HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
+    );
+
+    step_outputs_t out = app_step_core(app, snap, step_inputs_t{
+        .timing = timing,
+        .control_inputs = inputs,
+        .snap = snap,
+        .lim = lim,
+        .rtd_button = rtd_raw,
+        .launch_control_enable = false,
+        .reset_cause = reset_cause
+    });
+
+    HAL_GPIO_WritePin(
+        PIN_RTD_LIGHT_PORT,  
+        PIN_RTD_LIGHT,  
+        out.rtd_outputs.light_on ? GPIO_PIN_SET : GPIO_PIN_RESET
+    );
+
+    HAL_GPIO_WritePin(
+        PIN_RTD_BUZZER_PORT, 
+        PIN_RTD_BUZZER, 
+        out.rtd_outputs.buzzer_on    ? GPIO_PIN_SET : GPIO_PIN_RESET
+    );
 
     /* Only a finished control step feeds the dog */
     HAL_IWDG_Refresh(hiwdg);
