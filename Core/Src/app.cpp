@@ -91,6 +91,8 @@ struct app_state_t {
     uint32_t seen_control = 0;
     uint32_t seen_print = 0;
     
+    can_queue_t can{};
+
     rtd_state_t rtd{};
     regen_state_t regen{};
     bms_state_t bms{};
@@ -211,7 +213,7 @@ void app_init(CAN_HandleTypeDef* hcan) {
 	configure_can(hcan);
 	adc_init();
 	rtd_init(&app.rtd);
-	can_tx_init();
+	can_tx_init(&app.can);
 
     if constexpr (REGEN_ENABLE) {
         regen_init(&app.regen);
@@ -353,7 +355,7 @@ static void update_inverter(
         inverter_state.heartbeat_counter
     );
 
-    can_tx_send(CAN_ID_TX_INVERTER_CMD, tx_data, 8);
+    can_tx_send(&app.can, CAN_ID_TX_INVERTER_CMD, tx_data, 8);
     inverter_state.heartbeat_counter += 1;
     inverter_state.heartbeat_counter = inverter_state.heartbeat_counter & CAN_HEARTBEAT_MASK;
 }
@@ -369,14 +371,14 @@ static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t& 
         controls.brakes.brake_pressed, controls.brakes.bps_oor
     );
 
-    can_tx_send(CAN_ID_TX_BPS, tx_data, CAN_BPS_DLC);
+    can_tx_send(&app.can, CAN_ID_TX_BPS, tx_data, CAN_BPS_DLC);
 }
 
 static void update_version(version_state_t& version, uint32_t loop_tick) {
     uint8_t tx_data[VERSION_DLC];
     if (version.version_periodic.periodic_due(loop_tick)) {
         version_pack(tx_data);
-        can_tx_send(VERSION_CAN_ID, tx_data, VERSION_DLC);
+        can_tx_send(&app.can, VERSION_CAN_ID, tx_data, VERSION_DLC);
     }
 }
 
@@ -398,7 +400,7 @@ static void send_debug_controls(
         status.should_disable_inverter
     );
 
-    can_tx_send(CAN_ID_TX_DEBUG, tx_data, 8);
+    can_tx_send(&app.can, CAN_ID_TX_DEBUG, tx_data, 8);
 }
 
 static void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
@@ -406,7 +408,7 @@ static void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
     tx_data[0] = (ready_to_drive) & 0x01;
     tx_data[1] = reset_cause;
 
-    can_tx_send(CAN_ID_TX_RTD, tx_data, 2);
+    can_tx_send(&app.can, CAN_ID_TX_RTD, tx_data, 2);
 }
 
 static void send_debug_loop(uint32_t loop_dt_max_ms) {
@@ -417,7 +419,7 @@ static void send_debug_loop(uint32_t loop_dt_max_ms) {
     }
 
     tx_data[7] = static_cast<uint8_t>(std::min(loop_dt_max_ms, static_cast<uint32_t>(255)));    
-    can_tx_send(CAN_ID_TX_LOOP, tx_data, 8);
+    can_tx_send(&app.can, CAN_ID_TX_LOOP, tx_data, 8);
 }
 
 static void send_debug_limits(const bms_limits_t& lim, const regen_state_t& regen, uint32_t motor_speed) {
@@ -435,13 +437,13 @@ static void send_debug_limits(const bms_limits_t& lim, const regen_state_t& rege
         &lim
     );
 
-    can_tx_send(CAN_ID_TX_LIMITS, tx_data, 8);
+    can_tx_send(&app.can, CAN_ID_TX_LIMITS, tx_data, 8);
 }
 
 static void send_debug_regen(const regen_state_t& regen) {
     uint8_t tx_data[REGEN_DEBUG_DLC];
     regen_pack_debug(&regen, tx_data);
-    can_tx_send(REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
+    can_tx_send(&app.can, REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
 // TODO: move telemetry to telemetry.c
@@ -501,7 +503,7 @@ static vehicle_status_t evaluate_status(
 }
 
 void app_step(IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
-    can_tx_pump();
+    can_tx_pump(&app.can);
 
     if (isr_state.control_ticks == app.seen_control) return;
 
