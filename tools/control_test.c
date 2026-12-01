@@ -6,12 +6,12 @@
 #include <math.h>
 
 #include "../Core/Src/control.c"
+#include "../Core/Src/adc.c"
 
 #define STEP_MS 5u
 
 static int failures = 0;
 static int checks = 0;
-static control_state_t control;
 
 static void check(int cond, const char *what)
 {
@@ -51,16 +51,11 @@ static float v2(float f)
     return TPS2_0PER + f * (TPS2_100PER - TPS2_0PER);
 }
 
-static control_inputs_t pedals_at(float f1, float f2)
+static control_throttle_t pedals_at(float f1, float f2)
 {
-    //control_state_t c;
-    //control_init(&c);
-    //return control_pedals(&c, v1(f1), v2(f2));
-    return (control_inputs_t){0}; // TODO: FIX IMMEDIATELY
-}
-
-static control_inputs_t control_pedals(control_state_t *c, float tps1_v, float tps2_v) {
-    return (control_inputs_t){0};
+    control_state_t c;
+    control_init(&c);
+    return control_throttle(&c, v1(f1), v2(f2));
 }
 
 /* ---- old main.c logic, verbatim, to prove the move changed nothing ---- */
@@ -164,46 +159,46 @@ static void test_matches_old(void)
 static void test_pedals(void)
 {
     printf("test_pedals\n");
-    control_inputs_t p;
+    control_throttle_t p;
 
     p = pedals_at(0.0f, 0.0f);
-    check_near(p.throttle.tps1, 0.0f, 1e-5f, "tps1 0% at calibration low");
-    check_near(p.throttle.tps2, 0.0f, 1e-5f, "tps2 0% at calibration low");
+    check_near(p.tps1, 0.0f, 1e-5f, "tps1 0% at calibration low");
+    check_near(p.tps2, 0.0f, 1e-5f, "tps2 0% at calibration low");
     p = pedals_at(1.0f, 1.0f);
-    check_near(p.throttle.tps1, 1.0f, 1e-5f, "tps1 100% at calibration high");
-    check_near(p.throttle.tps2, 1.0f, 1e-5f, "tps2 100% at calibration high");
+    check_near(p.tps1, 1.0f, 1e-5f, "tps1 100% at calibration high");
+    check_near(p.tps2, 1.0f, 1e-5f, "tps2 100% at calibration high");
     p = pedals_at(0.5f, 0.5f);
-    check_near(p.throttle.tps1, 0.5f, 1e-5f, "tps1 linear");
-    check_near(p.throttle.tps, 0.5f, 1e-5f, "combined is the average");
+    check_near(p.tps1, 0.5f, 1e-5f, "tps1 linear");
+    check_near(p.tps, 0.5f, 1e-5f, "combined is the average");
 
     control_state_t c;
     control_init(&c);
-    p = control_pedals(&c, TPS1_0PER - 0.3f, TPS2_100PER + 0.3f);
-    check_near(p.throttle.tps1, 0.0f, 1e-6f, "clamped below 0");
-    check_near(p.throttle.tps2, 1.0f, 1e-6f, "clamped above 1");
+    p = control_throttle(&c, TPS1_0PER - 0.3f, TPS2_100PER + 0.3f);
+    check_near(p.tps1, 0.0f, 1e-6f, "clamped below 0");
+    check_near(p.tps2, 1.0f, 1e-6f, "clamped above 1");
 
     /* Out of range: limits themselves are in range */
     control_init(&c);
-    check_eq(control_pedals(&c, TPS1_FAULT_LOW, v2(0.0f)).throttle.tps1_oor, 0, "tps1 at low limit ok");
-    check_eq(control_pedals(&c, TPS1_FAULT_LOW - 0.01f, v2(0.0f)).throttle.tps1_oor, 1, "tps1 below range");
-    check_eq(control_pedals(&c, TPS1_FAULT_HIGH + 0.01f, v2(0.0f)).throttle.tps1_oor, 1, "tps1 above range");
-    check_eq(control_pedals(&c, v1(0.0f), TPS2_FAULT_LOW - 0.01f).throttle.tps2_oor, 1, "tps2 below range");
-    check_eq(control_pedals(&c, v1(0.0f), TPS2_FAULT_HIGH + 0.01f).throttle.tps2_oor, 1, "tps2 above range");
-    check_eq(control_pedals(&c, 0.0f, v2(0.0f)).throttle.tps1_oor, 1, "tps1 open circuit");
-    check_eq(control_pedals(&c, v1(0.0f), 0.0f).throttle.tps2_oor, 1, "tps2 open circuit");
-    check_eq(control_pedals(&c, 3.3f, v2(0.0f)).throttle.tps1_oor, 1, "tps1 short to supply");
+    check_eq(control_throttle(&c, TPS1_FAULT_LOW, v2(0.0f)).tps1_oor, 0, "tps1 at low limit ok");
+    check_eq(control_throttle(&c, TPS1_FAULT_LOW - 0.01f, v2(0.0f)).tps1_oor, 1, "tps1 below range");
+    check_eq(control_throttle(&c, TPS1_FAULT_HIGH + 0.01f, v2(0.0f)).tps1_oor, 1, "tps1 above range");
+    check_eq(control_throttle(&c, v1(0.0f), TPS2_FAULT_LOW - 0.01f).tps2_oor, 1, "tps2 below range");
+    check_eq(control_throttle(&c, v1(0.0f), TPS2_FAULT_HIGH + 0.01f).tps2_oor, 1, "tps2 above range");
+    check_eq(control_throttle(&c, 0.0f, v2(0.0f)).tps1_oor, 1, "tps1 open circuit");
+    check_eq(control_throttle(&c, v1(0.0f), 0.0f).tps2_oor, 1, "tps2 open circuit");
+    check_eq(control_throttle(&c, 3.3f, v2(0.0f)).tps1_oor, 1, "tps1 short to supply");
 
     /* Disagreement over APPS_TRIP_PERCENT */
-    check_eq(pedals_at(0.50f, 0.55f).throttle.tps_disagree, 0, "5% apart ok");
-    check_eq(pedals_at(0.50f, 0.59f).throttle.tps_disagree, 0, "9% apart ok");
-    check_eq(pedals_at(0.50f, 0.62f).throttle.tps_disagree, 1, "12% apart trips");
-    check_eq(pedals_at(0.80f, 0.20f).throttle.tps_disagree, 1, "60% apart trips");
-    check_eq(pedals_at(0.30f, 0.0f).throttle.tps_disagree, 1, "one sensor stuck at 0");
+    check_eq(pedals_at(0.50f, 0.55f).tps_disagree, 0, "5% apart ok");
+    check_eq(pedals_at(0.50f, 0.59f).tps_disagree, 0, "9% apart ok");
+    check_eq(pedals_at(0.50f, 0.62f).tps_disagree, 1, "12% apart trips");
+    check_eq(pedals_at(0.80f, 0.20f).tps_disagree, 1, "60% apart trips");
+    check_eq(pedals_at(0.30f, 0.0f).tps_disagree, 1, "one sensor stuck at 0");
 
     /* Filter is off (TPS_IIR_RATIO 0): follows input every step */
     control_init(&c);
-    control_pedals(&c, v1(0.2f), v2(0.2f));
-    check_near(control_pedals(&c, v1(0.9f), v2(0.9f)).throttle.tps, 0.9f, 1e-5f, "no lag with filter off");
+    control_throttle(&c, v1(0.2f), v2(0.2f));
+    check_near(control_throttle(&c, v1(0.9f), v2(0.9f)).tps, 0.9f, 1e-5f, "no lag with filter off");
 }
 
 /* ---- Brake/throttle plausibility (EV.4.7) ---- */

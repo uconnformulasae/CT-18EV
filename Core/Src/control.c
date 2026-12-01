@@ -24,7 +24,7 @@ static float iir(float *avg, float x)
     return *avg;
 }
 
-control_throttle_t control_throttle(const control_state_t *c, float tps1_v, float tps2_v)
+control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v)
 {
     control_throttle_t p;
 
@@ -186,7 +186,7 @@ void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const
     d[7] = 0x00;
 }
 
-control_inputs_t control_read_inputs(const control_state_t* self) {
+control_inputs_t control_read_inputs(control_state_t* self) {
     control_inputs_t controls;
 
     adc_update();
