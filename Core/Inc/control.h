@@ -81,11 +81,11 @@ void control_pack_debug(
     uint8_t *buf, 
     const control_inputs_t *controls, 
     uint8_t rtd_timeout, 
-    uint8_t inverter_lockout, 
-    uint8_t inverter_enabled,
-    uint8_t bse_error,
-    uint8_t ready_to_drive,
-    uint8_t should_disable_inverter
+    bool inverter_lockout, 
+    bool inverter_enabled,
+    bool bse_error,
+    bool ready_to_drive,
+    bool should_disable_inverter
 );
 
 /* 0x55C: psi x10 [0:1], raw ADC [2:3], little endian; bit 0 pressed, bit 1 oor [4] */
@@ -94,5 +94,7 @@ void control_pack_bps(uint8_t *d, float psi, uint16_t adc, uint8_t pressed, uint
 /* 0x55A LVCU_Limits: drive torque limit [0:1] and regen torque limit (magnitude) [2:3],
    0.1 Nm; DPL in use, 0.1 kW [4:5]; little endian, saturating; CONTROL_LIMITS_* [6] */
 void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const bms_limits_t *lim);
+
+control_inputs_t control_read_inputs(control_state_t* self);
 
 #endif /* CONTROL_H */
