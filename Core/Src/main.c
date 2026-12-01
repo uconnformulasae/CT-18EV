@@ -162,7 +162,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-        app_step(&hiwdg, reset_cause);
+        app_step(&hcan, &hiwdg, reset_cause);
     }
     /* USER CODE END 3 */
 }
