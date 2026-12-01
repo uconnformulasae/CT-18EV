@@ -1,4 +1,5 @@
 #include "bms_limits.h"
+
 #include "car_limits.h"
 #include "config.h"
 
@@ -25,51 +26,58 @@ static inline void crit_exit(uint32_t s)
 }
 #endif
 
-void bms_limits_init(bms_state_t* self)
+static struct {
+    car_limits_t lim;
+    uint32_t tick; /* of the last accepted frame */
+    uint8_t have;  /* an accepted frame exists */
+    uint8_t why;   /* VERSION/COUNTER of the last rejected frame */
+} s;
+
+void bms_limits_init(void)
 {
     const uint32_t pm = crit_enter();
-    self->lim.dpl_w = CAR_LIMITS_LIMP_DPL_W;
-    self->lim.cpl_w = 0u;
-    self->lim.flags = CAR_LIMITS_FLAG_LIMP;
-    self->lim.counter = 0u;
-    self->tick = 0u;
-    self->have = 0u;
-    self->why = 0u;
+    s.lim.dpl_w = CAR_LIMITS_LIMP_DPL_W;
+    s.lim.cpl_w = 0u;
+    s.lim.flags = CAR_LIMITS_FLAG_LIMP;
+    s.lim.counter = 0u;
+    s.tick = 0u;
+    s.have = 0u;
+    s.why = 0u;
     crit_exit(pm);
 }
 
-void bms_limits_feed(bms_state_t* self, const uint8_t d[8], uint8_t dlc, uint32_t tick)
+void bms_limits_feed(const uint8_t d[8], uint8_t dlc, uint32_t tick)
 {
     if (dlc != CAR_LIMITS_DLC) {
         return;
     }
     car_limits_t l;
     if (!car_limits_unpack(d, &l)) {
-        self->why = BMS_LIMITS_WHY_VERSION;
+        s.why = BMS_LIMITS_WHY_VERSION;
         return;
     }
-    if (self->have && l.counter == self->lim.counter) {
-        self->why = BMS_LIMITS_WHY_COUNTER; /* a stuck sender does not keep us live */
+    if (s.have && l.counter == s.lim.counter) {
+        s.why = BMS_LIMITS_WHY_COUNTER; /* a stuck sender does not keep us live */
         return;
     }
-    self->lim = l;
-    self->tick = tick;
-    self->have = 1u;
-    self->why = 0u;
+    s.lim = l;
+    s.tick = tick;
+    s.have = 1u;
+    s.why = 0u;
 }
 
-bms_limits_t bms_limits_get(const bms_state_t* self, uint32_t tick)
+bms_limits_t bms_limits_get(uint32_t tick)
 {
     bms_limits_t out;
 
     const uint32_t pm = crit_enter();
-    const car_limits_t l = self->lim;
+    const car_limits_t l = s.lim;
     /* Signed difference survives the tick wrap. A frame stamped after the caller
        sampled its tick (the RX ISR ran in between) is age 0, not 2^32 - 1. */
-    const int32_t diff = (int32_t)(tick - self->tick);
+    const int32_t diff = (int32_t)(tick - s.tick);
     const uint32_t age = (diff < 0) ? 0u : (uint32_t)diff;
-    const uint8_t have = self->have;
-    const uint8_t why = self->why;
+    const uint8_t have = s.have;
+    const uint8_t why = s.why;
     crit_exit(pm);
 
     if (have && age <= BMS_LIMITS_STALE_MS) {
@@ -85,6 +93,4 @@ bms_limits_t bms_limits_get(const bms_state_t* self, uint32_t tick)
         out.limp = 1u;
         out.why = (uint8_t)(BMS_LIMITS_WHY_STALE | why);
     }
-
-    return out;
 }

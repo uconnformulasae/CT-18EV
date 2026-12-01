@@ -2,15 +2,16 @@
 #include "config.h"
 #include <math.h>
 
-void regen_init(regen_state_t* self)
+static regen_debug_t dbg;
+
+void regen_init(void)
 {
-    self->pedal = 0;
-    self->max_nm = 0;
-    self->cpl_w = 0;
-    self->target = 0;
-    self->torque = 0;
-    self->cut = 0;
-    self->limits_live = 0;
+    dbg = (regen_debug_t){0};
+}
+
+const regen_debug_t *regen_get_debug(void)
+{
+    return &dbg;
 }
 
 #if REGEN_ENABLE
@@ -61,7 +62,7 @@ static int32_t slew(int32_t prev, int32_t target, uint32_t dt_ms)
 }
 #endif
 
-int32_t regen_update(regen_state_t* self, int32_t drive_torque, uint32_t motor_speed_rpm, float tps,
+int32_t regen_update(int32_t drive_torque, uint32_t motor_speed_rpm, float tps,
                      const bms_limits_t *lim, uint8_t cut, uint32_t dt_ms)
 {
 #if !REGEN_ENABLE
@@ -70,49 +71,37 @@ int32_t regen_update(regen_state_t* self, int32_t drive_torque, uint32_t motor_s
     (void)lim;
     (void)cut;
     (void)dt_ms;
-    self->target = drive_torque;
-    self->torque = drive_torque;
-    self->cut = 1;
+    dbg.target = drive_torque;
+    dbg.torque = drive_torque;
+    dbg.cut = 1;
     return drive_torque;
 #else
     /* The SoC fade lives in the BMS's CPL; CPL 0 is no regen */
-    self->limits_live = lim->live;
-    self->cpl_w = self->limits_live ? lim->cpl_w : 0u;
-    self->cut = cut;
+    dbg.limits_live = lim->live;
+    dbg.cpl_w = dbg.limits_live ? lim->cpl_w : 0u;
+    dbg.cut = cut;
 
-    self->pedal = pedal_factor(tps);
-    self->max_nm = max_regen_nm(motor_speed_rpm, self->cpl_w);
+    dbg.pedal = pedal_factor(tps);
+    dbg.max_nm = max_regen_nm(motor_speed_rpm, dbg.cpl_w);
 
-    self->target = drive_torque - (int32_t)(10.0f * self->pedal * self->max_nm);
+    dbg.target = drive_torque - (int32_t)(10.0f * dbg.pedal * dbg.max_nm);
 
-    self->torque = cut ? drive_torque : slew(self->torque, self->target, dt_ms);
-    return self->torque;
+    dbg.torque = cut ? drive_torque : slew(dbg.torque, dbg.target, dt_ms);
+    return dbg.torque;
 #endif
 }
 
-void regen_pack_debug(const regen_state_t* self, uint8_t *d)
+void regen_pack_debug(uint8_t *d)
 {
 #if !REGEN_ENABLE
     for (int i = 0; i < REGEN_DEBUG_DLC; i++) {
         d[i] = 0;
     }
 #else
-    const uint32_t cpl_kw = self->cpl_w / 1000u;
+    const uint32_t cpl_kw = dbg.cpl_w / 1000u;
 
-    d[0] = self->cut;
+    d[0] = dbg.cut;
     d[1] = (uint8_t)((cpl_kw > 255u) ? 255u : cpl_kw);
-    d[2] = (uint8_t)self->max_nm;
+    d[2] = (uint8_t)dbg.max_nm;
 #endif
-}
-
-float regen_get_max_nm(const regen_state_t* self) {
-    return self->max_nm;
-}
-
-bool regen_get_limits_live(const regen_state_t* self) {
-    return self->limits_live;
-}
-
-bool regen_get_cut(const regen_state_t* self) {
-    return self->cut;
 }

@@ -6,7 +6,6 @@
 #include <math.h>
 
 #include "../Core/Src/control.c"
-#include "../Core/Src/adc.c"
 
 #define STEP_MS 5u
 
@@ -51,11 +50,11 @@ static float v2(float f)
     return TPS2_0PER + f * (TPS2_100PER - TPS2_0PER);
 }
 
-static control_throttle_t pedals_at(float f1, float f2)
+static control_pedals_t pedals_at(float f1, float f2)
 {
-    control_state_t c;
+    control_t c;
     control_init(&c);
-    return control_throttle(&c, v1(f1), v2(f2));
+    return control_pedals(&c, v1(f1), v2(f2));
 }
 
 /* ---- old main.c logic, verbatim, to prove the move changed nothing ---- */
@@ -126,7 +125,7 @@ static void test_matches_old(void)
 
     /* Same fault pattern through both debounces */
     bad = 0;
-    control_state_t c;
+    control_t c;
     control_init(&c);
     old_debounce_t o = {1, 999}; /* DISABLE_DEBOUNCE_INIT, flag set at boot */
     srand(18);
@@ -159,7 +158,7 @@ static void test_matches_old(void)
 static void test_pedals(void)
 {
     printf("test_pedals\n");
-    control_throttle_t p;
+    control_pedals_t p;
 
     p = pedals_at(0.0f, 0.0f);
     check_near(p.tps1, 0.0f, 1e-5f, "tps1 0% at calibration low");
@@ -171,22 +170,22 @@ static void test_pedals(void)
     check_near(p.tps1, 0.5f, 1e-5f, "tps1 linear");
     check_near(p.tps, 0.5f, 1e-5f, "combined is the average");
 
-    control_state_t c;
+    control_t c;
     control_init(&c);
-    p = control_throttle(&c, TPS1_0PER - 0.3f, TPS2_100PER + 0.3f);
+    p = control_pedals(&c, TPS1_0PER - 0.3f, TPS2_100PER + 0.3f);
     check_near(p.tps1, 0.0f, 1e-6f, "clamped below 0");
     check_near(p.tps2, 1.0f, 1e-6f, "clamped above 1");
 
     /* Out of range: limits themselves are in range */
     control_init(&c);
-    check_eq(control_throttle(&c, TPS1_FAULT_LOW, v2(0.0f)).tps1_oor, 0, "tps1 at low limit ok");
-    check_eq(control_throttle(&c, TPS1_FAULT_LOW - 0.01f, v2(0.0f)).tps1_oor, 1, "tps1 below range");
-    check_eq(control_throttle(&c, TPS1_FAULT_HIGH + 0.01f, v2(0.0f)).tps1_oor, 1, "tps1 above range");
-    check_eq(control_throttle(&c, v1(0.0f), TPS2_FAULT_LOW - 0.01f).tps2_oor, 1, "tps2 below range");
-    check_eq(control_throttle(&c, v1(0.0f), TPS2_FAULT_HIGH + 0.01f).tps2_oor, 1, "tps2 above range");
-    check_eq(control_throttle(&c, 0.0f, v2(0.0f)).tps1_oor, 1, "tps1 open circuit");
-    check_eq(control_throttle(&c, v1(0.0f), 0.0f).tps2_oor, 1, "tps2 open circuit");
-    check_eq(control_throttle(&c, 3.3f, v2(0.0f)).tps1_oor, 1, "tps1 short to supply");
+    check_eq(control_pedals(&c, TPS1_FAULT_LOW, v2(0.0f)).tps1_oor, 0, "tps1 at low limit ok");
+    check_eq(control_pedals(&c, TPS1_FAULT_LOW - 0.01f, v2(0.0f)).tps1_oor, 1, "tps1 below range");
+    check_eq(control_pedals(&c, TPS1_FAULT_HIGH + 0.01f, v2(0.0f)).tps1_oor, 1, "tps1 above range");
+    check_eq(control_pedals(&c, v1(0.0f), TPS2_FAULT_LOW - 0.01f).tps2_oor, 1, "tps2 below range");
+    check_eq(control_pedals(&c, v1(0.0f), TPS2_FAULT_HIGH + 0.01f).tps2_oor, 1, "tps2 above range");
+    check_eq(control_pedals(&c, 0.0f, v2(0.0f)).tps1_oor, 1, "tps1 open circuit");
+    check_eq(control_pedals(&c, v1(0.0f), 0.0f).tps2_oor, 1, "tps2 open circuit");
+    check_eq(control_pedals(&c, 3.3f, v2(0.0f)).tps1_oor, 1, "tps1 short to supply");
 
     /* Disagreement over APPS_TRIP_PERCENT */
     check_eq(pedals_at(0.50f, 0.55f).tps_disagree, 0, "5% apart ok");
@@ -197,8 +196,8 @@ static void test_pedals(void)
 
     /* Filter is off (TPS_IIR_RATIO 0): follows input every step */
     control_init(&c);
-    control_throttle(&c, v1(0.2f), v2(0.2f));
-    check_near(control_throttle(&c, v1(0.9f), v2(0.9f)).tps, 0.9f, 1e-5f, "no lag with filter off");
+    control_pedals(&c, v1(0.2f), v2(0.2f));
+    check_near(control_pedals(&c, v1(0.9f), v2(0.9f)).tps, 0.9f, 1e-5f, "no lag with filter off");
 }
 
 /* ---- Brake/throttle plausibility (EV.4.7) ---- */
@@ -206,7 +205,7 @@ static void test_pedals(void)
 static void test_bse(void)
 {
     printf("test_bse\n");
-    control_state_t c;
+    control_t c;
 
     control_init(&c);
     check_eq(control_bse(&c, 1, BSE_TRIP_TPS - 0.01f), 0, "brake under trip throttle ok");
@@ -252,7 +251,7 @@ static void test_bps_psi(void)
 
 /* ---- Fault debounce ---- */
 
-static int steps_to_trip(control_state_t *c, uint32_t dt_ms)
+static int steps_to_trip(control_t *c, uint32_t dt_ms)
 {
     for (int i = 1; i <= 1000; i++) {
         if (control_fault_debounce(c, 1, dt_ms)) {
@@ -265,7 +264,7 @@ static int steps_to_trip(control_state_t *c, uint32_t dt_ms)
 static void test_debounce(void)
 {
     printf("test_debounce\n");
-    control_state_t c;
+    control_t c;
 
     control_init(&c);
     check_eq(control_fault_debounce(&c, 0, STEP_MS), 1, "starts tripped");
@@ -399,7 +398,6 @@ static void test_pack_inverter(void)
     check_eq(d[5] >> 4, CAN_HEARTBEAT_MASK, "heartbeat top value");
 }
 
-/*
 static void test_pack_debug(void)
 {
     printf("test_pack_debug\n");
@@ -407,12 +405,12 @@ static void test_pack_debug(void)
     uint8_t d[8];
 
     s.rtd_timeout = 7;
-    control.adcs.bps_adc = 0x0ABC;
-    control.adcs.tps1_adc = 0x0123;
-    control.adcs.tps2_adc = 0x0FFF;
-    control.throttle.tps1 = 0.25f;
-    control.throttle.tps2 = 0.999f;
-    control.throttle.tps = 0.5f;
+    s.bps_adc = 0x0ABC;
+    s.tps1_adc = 0x0123;
+    s.tps2_adc = 0x0FFF;
+    s.pedals.tps1 = 0.25f;
+    s.pedals.tps2 = 0.999f;
+    s.pedals.tps = 0.5f;
     control_pack_debug(d, &s);
     check_eq(d[0], 7, "rtd timeout");
     check_eq(d[1], 0xAB, "bps adc / 16");
@@ -441,7 +439,7 @@ static void test_pack_debug(void)
         control_pack_debug(d, &f);
         check_eq(d[4], 1 << bits[i].bit, bits[i].name);
     }
-}*/
+}
 
 static void test_pack_bps(void)
 {
@@ -516,7 +514,7 @@ int main(void)
     test_torque_limit();
     test_power_limit();
     test_pack_inverter();
-    //test_pack_debug();
+    test_pack_debug();
     test_pack_bps();
     test_pack_limits();
 

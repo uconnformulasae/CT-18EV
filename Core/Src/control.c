@@ -1,6 +1,5 @@
 #include "control.h"
 #include "config.h"
-#include "adc.h"
 #include <math.h>
 
 void control_init(control_state_t *c)
@@ -184,25 +183,4 @@ void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const
                      ((lim->why & BMS_LIMITS_WHY_VERSION) ? CONTROL_LIMITS_VERSION : 0) |
                      ((lim->why & BMS_LIMITS_WHY_COUNTER) ? CONTROL_LIMITS_COUNTER : 0));
     d[7] = 0x00;
-}
-
-control_inputs_t control_read_inputs(control_state_t* self) {
-    control_inputs_t controls;
-
-    adc_update();
-    controls.adcs.tps1_adc = adc_tps1();
-    controls.adcs.tps2_adc = adc_tps2();
-    controls.adcs.bps_adc = adc_bps();
-
-    controls.throttle = control_throttle(
-        self,
-        (float)(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
-        (float)(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
-    );
-
-    controls.brakes = control_brakes(
-        (float)(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT)
-    );
-
-    return controls;
 }
