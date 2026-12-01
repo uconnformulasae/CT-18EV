@@ -240,6 +240,7 @@ static int32_t compute_torque(
 }
 
 static void update_inverter(
+    can_queue_t& can,
     inverter_state_t& inverter_state,
     int32_t torque_request, 
     bool inverter_lockout, 
@@ -255,12 +256,17 @@ static void update_inverter(
         inverter_state.heartbeat_counter
     );
 
-    can_tx_send(&app.can, CAN_ID_TX_INVERTER_CMD, tx_data, 8);
+    can_tx_send(&can, CAN_ID_TX_INVERTER_CMD, tx_data, 8);
     inverter_state.heartbeat_counter += 1;
     inverter_state.heartbeat_counter = inverter_state.heartbeat_counter & CAN_HEARTBEAT_MASK;
 }
 
-static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t& controls, uint32_t loop_tick) {
+static void update_brakes(
+    can_queue_t can,
+    brakes_state_t& brakes_state, 
+    const control_inputs_t& controls, 
+    uint32_t loop_tick
+) {
     uint8_t tx_data[CAN_BPS_DLC];
     if (!brakes_state.bps_periodic.periodic_due(loop_tick)) return;
 
@@ -271,18 +277,23 @@ static void update_brakes(brakes_state_t& brakes_state, const control_inputs_t& 
         controls.brakes.brake_pressed, controls.brakes.bps_oor
     );
 
-    can_tx_send(&app.can, CAN_ID_TX_BPS, tx_data, CAN_BPS_DLC);
+    can_tx_send(&can, CAN_ID_TX_BPS, tx_data, CAN_BPS_DLC);
 }
 
-static void update_version(version_state_t& version, uint32_t loop_tick) {
+static void update_version(
+    can_queue_t& can,
+    version_state_t& version, 
+    uint32_t loop_tick
+) {
     uint8_t tx_data[VERSION_DLC];
     if (version.version_periodic.periodic_due(loop_tick)) {
         version_pack(tx_data);
-        can_tx_send(&app.can, VERSION_CAN_ID, tx_data, VERSION_DLC);
+        can_tx_send(&can, VERSION_CAN_ID, tx_data, VERSION_DLC);
     }
 }
 
 static void send_debug_controls(
+    can_queue_t& can,
     const control_inputs_t& controls,
     const vehicle_status_t& status,
     const isr_state_t& snap
@@ -300,18 +311,25 @@ static void send_debug_controls(
         status.should_disable_inverter
     );
 
-    can_tx_send(&app.can, CAN_ID_TX_DEBUG, tx_data, 8);
+    can_tx_send(&can, CAN_ID_TX_DEBUG, tx_data, 8);
 }
 
-static void send_debug_rtd(bool ready_to_drive, uint8_t reset_cause) {
+static void send_debug_rtd(
+    can_queue_t& can,
+    bool ready_to_drive, 
+    uint8_t reset_cause
+) {
     uint8_t tx_data[2];
     tx_data[0] = (ready_to_drive) & 0x01;
     tx_data[1] = reset_cause;
 
-    can_tx_send(&app.can, CAN_ID_TX_RTD, tx_data, 2);
+    can_tx_send(&can, CAN_ID_TX_RTD, tx_data, 2);
 }
 
-static void send_debug_loop(uint32_t loop_dt_max_ms) {
+static void send_debug_loop(
+    can_queue_t& can,
+    uint32_t loop_dt_max_ms
+) {
     uint8_t tx_data[8];
 
     for (uint32_t i = 0; i < 7; i++) {
@@ -319,10 +337,15 @@ static void send_debug_loop(uint32_t loop_dt_max_ms) {
     }
 
     tx_data[7] = static_cast<uint8_t>(std::min(loop_dt_max_ms, static_cast<uint32_t>(255)));    
-    can_tx_send(&app.can, CAN_ID_TX_LOOP, tx_data, 8);
+    can_tx_send(&can, CAN_ID_TX_LOOP, tx_data, 8);
 }
 
-static void send_debug_limits(const bms_limits_t& lim, const regen_state_t& regen, uint32_t motor_speed) {
+static void send_debug_limits(
+    can_queue_t& can,
+    const bms_limits_t& lim, 
+    const regen_state_t& regen, 
+    uint32_t motor_speed
+) {
     uint8_t tx_data[8];
 
     int32_t regen_max_nm = 0;
@@ -337,17 +360,18 @@ static void send_debug_limits(const bms_limits_t& lim, const regen_state_t& rege
         &lim
     );
 
-    can_tx_send(&app.can, CAN_ID_TX_LIMITS, tx_data, 8);
+    can_tx_send(&can, CAN_ID_TX_LIMITS, tx_data, 8);
 }
 
-static void send_debug_regen(const regen_state_t& regen) {
+static void send_debug_regen(can_queue_t& can, const regen_state_t& regen) {
     uint8_t tx_data[REGEN_DEBUG_DLC];
     regen_pack_debug(&regen, tx_data);
-    can_tx_send(&app.can, REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
+    can_tx_send(&can, REGEN_DEBUG_CAN_ID, tx_data, REGEN_DEBUG_DLC);
 }
 
 // TODO: move telemetry to telemetry.c
 static void send_telemetry(
+    can_queue_t& can,
     const control_inputs_t& inputs,
     const vehicle_status_t& status,
     const loop_state_t& loop,
@@ -357,13 +381,13 @@ static void send_telemetry(
     const isr_state_t& snap,
     uint8_t reset_cause
 ) {
-    send_debug_controls(inputs, status, snap);
-    send_debug_rtd(rtd.ready_to_drive, reset_cause);
-    send_debug_loop(loop.loop_dt_max_ms);
-    send_debug_limits(lim, regen, snap.motor_speed);
+    send_debug_controls(can, inputs, status, snap);
+    send_debug_rtd(can, rtd.ready_to_drive, reset_cause);
+    send_debug_loop(can, loop.loop_dt_max_ms);
+    send_debug_limits(can, lim, regen, snap.motor_speed);
 
     if constexpr (REGEN_ENABLE) {
-        send_debug_regen(regen);
+        send_debug_regen(can, regen);
     }
 }
 
@@ -430,6 +454,7 @@ step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const st
     );
 
     update_inverter(
+        app.can,
         app.inverter, 
         torque_request, 
         snap.inverter_lockout, 
@@ -437,18 +462,30 @@ step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const st
     );
 
     update_brakes(
+        app.can,
         app.brakes, 
         in.control_inputs, 
         in.timing.tick_ms
     );
 
     update_version(
+        app.can,
         app.version,
         in.timing.tick_ms
     );
 
     if (snap.print_ticks != app.seen_print) {
-        send_telemetry(in.control_inputs, status, app.loop, app.rtd, app.regen, lim, snap, in.reset_cause);
+        send_telemetry(
+            app.can, 
+            in.control_inputs, status, 
+            app.loop, 
+            app.rtd, 
+            app.regen, 
+            lim, 
+            snap, 
+            in.reset_cause
+        );
+        
         app.seen_print = snap.print_ticks;
     }
 
