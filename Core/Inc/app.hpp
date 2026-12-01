@@ -15,7 +15,7 @@ struct timed_event_t {
     uint32_t period_ms;
     uint32_t last_ms;
     
-    timed_event_t(uint32_t period_ms) : period_ms(period_ms) {
+    timed_event_t(uint32_t period_ms) : period_ms(period_ms), last_ms(0) {
 
     }
 
@@ -113,7 +113,6 @@ struct step_inputs_t {
 struct step_outputs_t {
     int32_t torque_request;
     rtd_outputs_t rtd_outputs;
-    can_queue_t can_queue;
 };
 
 // HAL-free core logic, runnable on host

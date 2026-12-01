@@ -84,7 +84,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
 
 void HAL_TIM_PeriodElapsedCallback_Impl(TIM_HandleTypeDef *htim) {
 	if (htim->Instance == TIM2) {
-		isr_state.control_ticks += 1;
+		isr_state.control_ticks = isr_state.control_ticks + 1;
 	} else if (htim->Instance == TIM3) {
 		isr_state.print_ticks += 1;
 	}
@@ -176,14 +176,15 @@ static rtd_outputs_t rtd_update(
         timing.dt_ms
     );
 
+    rtd_set_ready(&rtd, rtd_status.ready_to_drive);
+
     if (rtd_status.rtd_rising) {
         rtd_buzzer_timer_set_start(&rtd, timing.tick_ms);
     }
 
     rtd_outputs.light_on = rtd_status.ready_to_drive;
     rtd_outputs.buzzer_on = rtd_buzz(&rtd, timing.tick_ms);
-    rtd.ready_to_drive = rtd_status.ready_to_drive;
-
+    
     return rtd_outputs;
 }
 
@@ -262,7 +263,7 @@ static void update_inverter(
 }
 
 static void update_brakes(
-    can_queue_t can,
+    can_queue_t& can,
     brakes_state_t& brakes_state, 
     const control_inputs_t& controls, 
     uint32_t loop_tick
@@ -426,10 +427,10 @@ static vehicle_status_t evaluate_status(
     };
 }
 
-step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const step_inputs_t& in) {
+step_outputs_t app_step_core(app_state_t& app, const step_inputs_t& in) {
     const bool ready_pin_fresh = (
-        snap.ready_pin_seen && 
-        (in.timing.tick_ms - snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
+        in.snap.ready_pin_seen && 
+        (in.timing.tick_ms - in.snap.last_ready_pin_ms) < RTD_TIMEOUT_MS
     );
     
     rtd_outputs_t rtd_outputs = rtd_update(
@@ -448,7 +449,7 @@ step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const st
         lim,
         in.control_inputs,
         status,
-        snap,
+        in.snap,
         in.timing,
         false
     );
@@ -457,7 +458,7 @@ step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const st
         app.can,
         app.inverter, 
         torque_request, 
-        snap.inverter_lockout, 
+        in.snap.inverter_lockout, 
         status.should_disable_inverter
     );
 
@@ -474,7 +475,7 @@ step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const st
         in.timing.tick_ms
     );
 
-    if (snap.print_ticks != app.seen_print) {
+    if (in.snap.print_ticks != app.seen_print) {
         send_telemetry(
             app.can, 
             in.control_inputs, status, 
@@ -482,17 +483,16 @@ step_outputs_t app_step_core(app_state_t& app, const isr_state_t& snap, const st
             app.rtd, 
             app.regen, 
             lim, 
-            snap, 
+            in.snap, 
             in.reset_cause
         );
-        
-        app.seen_print = snap.print_ticks;
+
+        app.seen_print = in.snap.print_ticks;
     }
 
     return step_outputs_t {
         .torque_request = torque_request,
-        .rtd_outputs = rtd_outputs,
-        .can_queue = app.can
+        .rtd_outputs = rtd_outputs
     };
 }
 

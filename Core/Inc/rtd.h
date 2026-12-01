@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "control.h"
-#include "timer.h"
+#include "soft_timer.h"
 
 #define RTD_DEBOUNCE_TRIP_MS   170u /* Hold time required to latch */
 #define RTD_DEBOUNCE_MAX_MS    333u /* Accumulator ceiling */
@@ -16,7 +16,7 @@
 typedef struct {
     int32_t hold_scaled; /* Scaled by RTD_DEBOUNCE_FALL_DEN */
     bool ready_to_drive;
-    timer_t buzz_timer;
+    soft_timer_t buzz_timer;
 } rtd_state_t;
 
 typedef struct {
@@ -44,6 +44,7 @@ rtd_status_t rtd_compute(
     uint32_t dt_ms
 );
 
+void rtd_set_ready(rtd_state_t* self, bool ready_to_drive);
 void rtd_buzzer_timer_set_start(rtd_state_t* self, uint32_t start_ms);
 bool rtd_buzz(const rtd_state_t* self, uint32_t tick_ms);
 
