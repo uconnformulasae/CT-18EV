@@ -280,7 +280,7 @@ static vehicle_status_t evaluate_status(
     };
 }
 
-step_outputs_t app_step_core(app_state_t& app, const step_inputs_t& in) {
+step_outputs_t core_step(app_state_t& app, const step_inputs_t& in) {
     const bool ready_pin_fresh = (
         in.snap.ready_pin_seen && 
         (in.timing.tick_ms - in.snap.last_ready_pin_ms) < RTD_TIMEOUT_MS

@@ -117,4 +117,4 @@ struct step_outputs_t {
 };
 
 // HAL-free core logic, runnable on host
-step_outputs_t app_step_core(app_state_t& app, const step_inputs_t& in);
+step_outputs_t core_step(app_state_t& app, const step_inputs_t& in);

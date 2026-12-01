@@ -10,6 +10,48 @@ extern "C" {
 static volatile isr_state_t isr_state{};
 static app_state_t app{};
 
+// TODO: move decoding to can_rx.c
+void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
+    CAN_RxHeaderTypeDef rx_header;
+    uint8_t rx_data[8];
+    rx_header.StdId = 0;
+
+	if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header, rx_data) != HAL_OK) {
+		return;
+	}
+
+	if (rx_header.IDE != CAN_ID_STD) {
+		//ext_frame_count += 1; // TODO: not used anywhere?
+		return;
+	}
+
+	if (rx_header.StdId == CAN_ID_RX_INVERTER_STATE) {
+		isr_state.inverter_enabled = rx_data[6] & 0x01;
+		isr_state.inverter_lockout = (rx_data[6] >> 7) & 0x01;
+		uint8_t ready_pin_state = (rx_data[3] >> 1) & 0x01;
+		//inv_message = rx_data[6]; // TODO: not used anywhere?
+		if (ready_pin_state) {
+			isr_state.last_ready_pin_ms = HAL_GetTick();
+            isr_state.ready_pin_seen = true;
+		}
+	} else if (rx_header.StdId == CAN_ID_RX_MOTOR_SPEED) {
+		int16_t motor_speed_raw = (int16_t) (uint16_t) (rx_data[3] << 8
+				| rx_data[2]);
+		isr_state.motor_speed = (motor_speed_raw > 0) ? (uint32_t) motor_speed_raw : 0u;
+		isr_state.motor_speed_tick = HAL_GetTick();
+	} else if (rx_header.StdId == CAN_ID_RX_BMS_LIMITS) {
+		bms_limits_feed(&app.bms, rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
+	}
+}
+
+void HAL_TIM_PeriodElapsedCallback_Impl(TIM_HandleTypeDef *htim) {
+	if (htim->Instance == TIM2) {
+		isr_state.control_ticks = isr_state.control_ticks + 1;
+	} else if (htim->Instance == TIM3) {
+		isr_state.print_ticks += 1;
+	}
+}
+
 static inline uint32_t crit_enter() {
     uint32_t pm = __get_PRIMASK();
     __disable_irq();
@@ -70,7 +112,7 @@ static void configure_can(CAN_HandleTypeDef* hcan) {
 	}
 }
 
-void app_init(CAN_HandleTypeDef* hcan) {
+void shell_init(CAN_HandleTypeDef* hcan) {
 	configure_can(hcan);
 	adc_init();
 	rtd_init(&app.rtd);
@@ -84,7 +126,7 @@ void app_init(CAN_HandleTypeDef* hcan) {
     control_init(&app.control);
 }
 
-void app_start() {
+void shell_start() {
     app.inverter.heartbeat_counter = 0;
     app.loop.last_loop_tick = HAL_GetTick();
 
@@ -92,48 +134,6 @@ void app_start() {
     app.brakes.bps_periodic.set_start(app.loop.last_loop_tick);
     
     rtd_buzzer_timer_set_start(&app.rtd, app.loop.last_loop_tick - RTD_BUZZER_MS);
-}
-
-// TODO: move decoding to can_rx.c
-void HAL_CAN_RxFifo0MsgPendingCallback_Impl(CAN_HandleTypeDef *hcan) {
-    CAN_RxHeaderTypeDef rx_header;
-    uint8_t rx_data[8];
-    rx_header.StdId = 0;
-
-	if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header, rx_data) != HAL_OK) {
-		return;
-	}
-
-	if (rx_header.IDE != CAN_ID_STD) {
-		//ext_frame_count += 1; // TODO: not used anywhere?
-		return;
-	}
-
-	if (rx_header.StdId == CAN_ID_RX_INVERTER_STATE) {
-		isr_state.inverter_enabled = rx_data[6] & 0x01;
-		isr_state.inverter_lockout = (rx_data[6] >> 7) & 0x01;
-		uint8_t ready_pin_state = (rx_data[3] >> 1) & 0x01;
-		//inv_message = rx_data[6]; // TODO: not used anywhere?
-		if (ready_pin_state) {
-			isr_state.last_ready_pin_ms = HAL_GetTick();
-            isr_state.ready_pin_seen = true;
-		}
-	} else if (rx_header.StdId == CAN_ID_RX_MOTOR_SPEED) {
-		int16_t motor_speed_raw = (int16_t) (uint16_t) (rx_data[3] << 8
-				| rx_data[2]);
-		isr_state.motor_speed = (motor_speed_raw > 0) ? (uint32_t) motor_speed_raw : 0u;
-		isr_state.motor_speed_tick = HAL_GetTick();
-	} else if (rx_header.StdId == CAN_ID_RX_BMS_LIMITS) {
-		bms_limits_feed(&app.bms, rx_data, static_cast<uint8_t>(rx_header.DLC), HAL_GetTick());
-	}
-}
-
-void HAL_TIM_PeriodElapsedCallback_Impl(TIM_HandleTypeDef *htim) {
-	if (htim->Instance == TIM2) {
-		isr_state.control_ticks = isr_state.control_ticks + 1;
-	} else if (htim->Instance == TIM3) {
-		isr_state.print_ticks += 1;
-	}
 }
 
 static loop_timing_t timing_update(uint32_t now_ms, loop_state_t& loop) {
@@ -151,7 +151,7 @@ static loop_timing_t timing_update(uint32_t now_ms, loop_state_t& loop) {
     };
 }
 
-void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
+void shell_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_cause) {
     can_tx_pump(hcan, &app.can);
 
     if (isr_state.control_ticks == app.seen_control) return;
@@ -167,7 +167,7 @@ void app_step(CAN_HandleTypeDef* hcan, IWDG_HandleTypeDef* hiwdg, uint8_t reset_
         HAL_GPIO_ReadPin(PIN_RTD_BUTTON_PORT, PIN_RTD_BUTTON) == PIN_RTD_BUTTON_ACTIVE
     );
 
-    step_outputs_t out = app_step_core(app, step_inputs_t{
+    step_outputs_t out = core_step(app, step_inputs_t{
         .timing = timing,
         .inputs = inputs,
         .snap = snap,
