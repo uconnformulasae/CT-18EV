@@ -11,7 +11,7 @@ CC      ?= cc
 CFLAGS  ?= -O1 -g -Wall -Wextra -I../Core/Inc
 LDLIBS   = -lm
 
-TESTS = can_tx_test rtd_test adc_test regen_test regen_off_test \
+TESTS = core_test can_tx_test rtd_test adc_test regen_test regen_off_test \
         control_test version_test bms_limits_test
 
 .PHONY: all test coverage clean
@@ -27,6 +27,10 @@ test:
 		./$$t || exit 1; \
 	done
 
+
+# TODO: modify all of core to be HAL-free
+core_test: core_test.cpp ../Core/Src/core.cpp ../Core/Inc/core.hpp ../Core/Src/rtd.c ../Core/Inc/rtd.h ../Core/Src/control.c ../Core/Inc/control.h ../Core/Src/regen.c ../Core/Inc/regen.h ../Core/Src/can_tx.c ../Core/Inc/can_tx.h ../Core/Src/soft_timer.c ../Core/Inc/soft_timer.h ../Core/Src/adc.c ../Core/Inc/adc.h ../Core/Src/version.c ../Core/Inc/version.h
+	$(CC) $(CFLAGS) -DCAN_TX_HOST -DADC_HOST -o $@ core_test.cpp $(LDLIBS)
 
 # launch_control has no HAL dependency, so it needs no shim.
 lc_test: lc_test.c ../Core/Src/launch_control.c ../Core/Inc/launch_control.h
