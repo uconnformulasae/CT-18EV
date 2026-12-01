@@ -1,5 +1,4 @@
 #include "rtd.h"
-#include "timer.h"
 #include "config.h"
 
 #define HOLD_MAX_SCALED  ((int32_t)RTD_DEBOUNCE_MAX_MS * RTD_DEBOUNCE_FALL_DEN)
