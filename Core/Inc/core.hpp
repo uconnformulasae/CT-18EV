@@ -1,5 +1,4 @@
 #pragma once
-#include "soft_timer.h"
 #include <cstdint>
 
 extern "C" {
@@ -10,6 +9,7 @@ extern "C" {
 #include "bms_limits.h"
 #include "control.h"
 #include "version.h"
+#include "soft_timer.h"
 }
 
 struct timed_event_t {
