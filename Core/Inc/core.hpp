@@ -1,4 +1,5 @@
 #pragma once
+#include "soft_timer.h"
 #include <cstdint>
 
 extern "C" {
@@ -11,27 +12,24 @@ extern "C" {
 #include "version.h"
 }
 
-// TODO: make this a wrapper around soft_timer_t
 struct timed_event_t {
-    uint32_t period_ms;
-    uint32_t last_ms;
+    soft_timer_t timer;
     
-    timed_event_t(uint32_t period_ms) : period_ms(period_ms), last_ms(0) {
-
+    timed_event_t(uint32_t period_ms) {
+        soft_timer_init(&timer, period_ms);
+        soft_timer_set_start(&timer, 0);
     }
 
     void set_start(uint32_t now_ms) {
-        last_ms = now_ms;
+        soft_timer_set_start(&timer, now_ms);
     }
 
     bool periodic_due(uint32_t now_ms) { 
-        if (now_ms - last_ms < period_ms) return false;
-        last_ms = now_ms;
-        return true;
+        return soft_timer_check_periodic(&timer, now_ms);
     }
 
     bool timer_expired(uint32_t now_ms) const { 
-        return now_ms - last_ms >= period_ms; 
+        return soft_timer_check_oneshot(&timer, now_ms);
     }
 };
 
