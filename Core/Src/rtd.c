@@ -45,7 +45,7 @@ rtd_status_t rtd_compute(
     bool rtd_raw,
     uint32_t dt_ms
 ) {
-    rtd_raw &= inputs->brakes.brake_pressed;
+    rtd_raw = rtd_raw & inputs->brakes.brake_pressed & inputs->throttle.tps < TMAP_DEADBAND_LOW;
     
     bool ready_to_drive = rtd->ready_to_drive;
 
