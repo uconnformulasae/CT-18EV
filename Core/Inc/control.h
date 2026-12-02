@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #include "bms_limits.h"
-#include "config.h"
+
 
 /* 0x55A byte 6 */
 #define CONTROL_LIMITS_LIVE    0x01 /* fresh, valid 0x203 */
@@ -14,11 +14,17 @@
 #define CONTROL_LIMITS_COUNTER 0x10 /* BMS_LIMITS_WHY_COUNTER */
 
 typedef struct {
+    uint32_t bps_adc;
+    uint32_t tps1_adc;
+    uint32_t tps2_adc;
+} control_adcs_t;
+
+typedef struct {
     float tps1_avg;
     float tps2_avg;
     uint8_t bse;
     uint32_t fault_ms;
-} control_t;
+} control_state_t;
 
 typedef struct {
     float tps1; /* 0..1 */
@@ -27,26 +33,26 @@ typedef struct {
     uint8_t tps1_oor;
     uint8_t tps2_oor;
     uint8_t tps_disagree;
-} control_pedals_t;
+} control_throttle_t;
 
-/* Everything in the 0x555 debug frame */
 typedef struct {
-    uint8_t rtd_timeout;
-    uint32_t bps_adc;
-    uint32_t tps1_adc;
-    uint32_t tps2_adc;
-    control_pedals_t pedals;
-    uint8_t bse;
-    uint8_t ready_to_drive;
-    uint8_t disable;
-    uint8_t inverter_enabled;
-    uint8_t inverter_lockout;
-} control_status_t;
+    float bps;
+    uint8_t bps_oor;
+    uint8_t brake_pressed;
+} control_brakes_t;
 
-void control_init(control_t *c);
+typedef struct  {
+    control_throttle_t throttle;
+    control_brakes_t brakes;
+    control_adcs_t adcs;
+} control_inputs_t;
+
+void control_init(control_state_t *c);
 
 /* Calibrate APPS voltages and check them (T.4.2) */
-control_pedals_t control_pedals(control_t *c, float tps1_v, float tps2_v);
+control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v);
+
+control_brakes_t control_brakes(float bps);
 
 /* Brake pressure sensor open or shorted (T.4.3.4) */
 uint8_t control_bps_oor(float bps_v);
@@ -55,10 +61,13 @@ uint8_t control_bps_oor(float bps_v);
 float control_bps_psi(float bps_v);
 
 /* Brake + throttle latch (EV.4.7): trips at BSE_TRIP_TPS, clears below BSE_CLEAR_TPS */
-uint8_t control_bse(control_t *c, uint8_t brake, float tps);
+uint8_t control_bse(control_state_t *c, uint8_t brake, float tps);
 
 /* Returns 1 once a fault has persisted past DISABLE_DEBOUNCE_MS, starts tripped */
-uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms);
+uint8_t control_fault_debounce(control_state_t *c, uint8_t fault, uint32_t dt_ms);
+
+/* Returns 1 for any OOR, TPS disagreement, BSE */
+uint8_t control_any_faults(const control_inputs_t* controls, uint8_t bse);
 
 /* TPS to 0..1 across the drive range */
 float control_torque_map(float tps);
@@ -68,7 +77,16 @@ int32_t control_torque_limit(float x, uint32_t rpm, uint32_t dpl_w);
 
 void control_pack_inverter(uint8_t *d, int32_t torque, uint8_t lockout, uint8_t disable,
                            uint8_t heartbeat);
-void control_pack_debug(uint8_t *d, const control_status_t *s);
+void control_pack_debug(
+    uint8_t *buf, 
+    const control_inputs_t *controls, 
+    uint8_t rtd_timeout, 
+    bool inverter_lockout, 
+    bool inverter_enabled,
+    bool bse_error,
+    bool ready_to_drive,
+    bool should_disable_inverter
+);
 
 /* 0x55C: psi x10 [0:1], raw ADC [2:3], little endian; bit 0 pressed, bit 1 oor [4] */
 void control_pack_bps(uint8_t *d, float psi, uint16_t adc, uint8_t pressed, uint8_t oor);
@@ -76,5 +94,7 @@ void control_pack_bps(uint8_t *d, float psi, uint16_t adc, uint8_t pressed, uint
 /* 0x55A LVCU_Limits: drive torque limit [0:1] and regen torque limit (magnitude) [2:3],
    0.1 Nm; DPL in use, 0.1 kW [4:5]; little endian, saturating; CONTROL_LIMITS_* [6] */
 void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const bms_limits_t *lim);
+
+control_inputs_t control_read_inputs(control_state_t* self);
 
 #endif /* CONTROL_H */

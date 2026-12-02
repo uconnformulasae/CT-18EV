@@ -2,11 +2,6 @@
 
 #include "can_tx.h"
 
-typedef struct {
-    uint16_t std_id;
-    uint8_t dlc;
-    uint8_t data[8];
-} can_tx_frame_t;
 
 #ifdef CAN_TX_HOST
 
@@ -15,13 +10,13 @@ uint8_t can_tx_host_refuse = 0u; /* AddTxMessage failing with a mailbox free */
 can_tx_frame_t can_tx_host_sent[64];
 uint32_t can_tx_host_sent_count = 0u;
 
-static uint32_t mailboxes_free(void)
+static uint32_t mailboxes_free(CAN_HandleTypeDef* hcan)
 {
     return can_tx_host_free_mailboxes;
 }
 
 /* Only called once mailboxes_free() says there's room */
-static uint8_t mailbox_send(const can_tx_frame_t *f)
+static uint8_t mailbox_send(CAN_HandleTypeDef* hcan, const can_tx_frame_t *f)
 {
     if (can_tx_host_refuse) {
         return 0u;
@@ -37,14 +32,12 @@ static uint8_t mailbox_send(const can_tx_frame_t *f)
 
 #include "main.h"
 
-extern CAN_HandleTypeDef hcan;
-
-static uint32_t mailboxes_free(void)
+static uint32_t mailboxes_free(CAN_HandleTypeDef* hcan)
 {
-    return HAL_CAN_GetTxMailboxesFreeLevel(&hcan);
+    return HAL_CAN_GetTxMailboxesFreeLevel(hcan);
 }
 
-static uint8_t mailbox_send(const can_tx_frame_t *f)
+static uint8_t mailbox_send(CAN_HandleTypeDef* hcan, const can_tx_frame_t *f)
 {
     CAN_TxHeaderTypeDef header;
     uint32_t mailbox;
@@ -56,61 +49,57 @@ static uint8_t mailbox_send(const can_tx_frame_t *f)
     header.DLC = f->dlc;
     header.TransmitGlobalTime = DISABLE;
 
-    return (HAL_CAN_AddTxMessage(&hcan, &header, (uint8_t *)f->data, &mailbox) == HAL_OK) ? 1u : 0u;
+    return (HAL_CAN_AddTxMessage(hcan, &header, (uint8_t *)f->data, &mailbox) == HAL_OK) ? 1u : 0u;
 }
 
 #endif
 
-static can_tx_frame_t queue[CAN_TX_QUEUE_LEN];
-static uint8_t q_head;
-static uint8_t q_tail;
-static uint8_t q_count;
-static uint16_t q_dropped;
 
-void can_tx_init(void)
+
+void can_tx_init(can_queue_t* self)
 {
-    q_head = 0u;
-    q_tail = 0u;
-    q_count = 0u;
-    q_dropped = 0u;
+    self->q_head = 0u;
+    self->q_tail = 0u;
+    self->q_count = 0u;
+    self->q_dropped = 0u;
 }
 
-uint8_t can_tx_send(uint16_t std_id, const uint8_t *data, uint8_t dlc)
+uint8_t can_tx_send(can_queue_t* self, uint16_t std_id, const uint8_t *data, uint8_t dlc)
 {
-    if (q_count >= CAN_TX_QUEUE_LEN) {
-        q_dropped++;
+    if (self->q_count >= CAN_TX_QUEUE_LEN) {
+        self->q_dropped++;
         return 0u;
     }
 
-    can_tx_frame_t *f = &queue[q_head];
+    can_tx_frame_t *f = &self->queue[self->q_head];
     f->std_id = std_id;
     f->dlc = (dlc > 8u) ? 8u : dlc;
     for (uint8_t i = 0u; i < 8u; i++) {
         f->data[i] = (i < f->dlc) ? data[i] : 0u;
     }
 
-    q_head = (uint8_t)((q_head + 1u) % CAN_TX_QUEUE_LEN);
-    q_count++;
+    self->q_head = (uint8_t)((self->q_head + 1u) % CAN_TX_QUEUE_LEN);
+    self->q_count++;
     return 1u;
 }
 
-void can_tx_pump(void)
+void can_tx_pump(CAN_HandleTypeDef* hcan, can_queue_t* self)
 {
-    while (q_count > 0u && mailboxes_free() > 0u) {
-        if (!mailbox_send(&queue[q_tail])) {
+    while (self->q_count > 0u && mailboxes_free(hcan) > 0u) {
+        if (!mailbox_send(hcan, &self->queue[self->q_tail])) {
             break; /* mailbox busy */
         }
-        q_tail = (uint8_t)((q_tail + 1u) % CAN_TX_QUEUE_LEN);
-        q_count--;
+        self->q_tail = (uint8_t)((self->q_tail + 1u) % CAN_TX_QUEUE_LEN);
+        self->q_count--;
     }
 }
 
-uint16_t can_tx_dropped(void)
+uint16_t can_tx_dropped(const can_queue_t* self)
 {
-    return q_dropped;
+    return self->q_dropped;
 }
 
-uint8_t can_tx_depth(void)
+uint8_t can_tx_depth(const can_queue_t* self)
 {
-    return q_count;
+    return self->q_count;
 }
