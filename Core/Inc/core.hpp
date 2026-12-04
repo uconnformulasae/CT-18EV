@@ -1,5 +1,7 @@
 #pragma once
+extern "C" {
 #include "soft_timer.h"
+}
 #include <cstdint>
 
 extern "C" {
