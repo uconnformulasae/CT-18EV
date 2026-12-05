@@ -2,6 +2,7 @@
 #define BMS_LIMITS_H
 
 #include <stdint.h>
+#include "car_limits.h"
 
 /* The BMS's 0x203 power limits (car_limits.h), with freshness. Without a fresh,
    valid frame the limits are the limp values: DPL CAR_LIMITS_LIMP_DPL_W, CPL 0. */
@@ -18,12 +19,19 @@ typedef struct {
     uint8_t why;    /* BMS_LIMITS_WHY_*, 0 when live */
 } bms_limits_t;
 
-void bms_limits_init(void);
+typedef struct {
+    car_limits_t lim;
+    uint32_t tick; /* of the last accepted frame */
+    uint8_t have;  /* an accepted frame exists */
+    uint8_t why;   /* VERSION/COUNTER of the last rejected frame */
+} bms_state_t;
+
+void bms_limits_init(bms_state_t* self);
 
 /* RX ISR, ID 0x203. tick is a free-running ms count. */
-void bms_limits_feed(const uint8_t d[8], uint8_t dlc, uint32_t tick);
+void bms_limits_feed(bms_state_t* self, const uint8_t d[8], uint8_t dlc, uint32_t tick);
 
 /* Copy under a critical section. */
-void bms_limits_get(uint32_t tick, bms_limits_t *out);
+bms_limits_t bms_limits_get(const bms_state_t* self, uint32_t tick);
 
 #endif /* BMS_LIMITS_H */
