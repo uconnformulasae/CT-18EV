@@ -1,7 +1,9 @@
 #include "control.h"
+#include "config.h"
+#include "adc.h"
 #include <math.h>
 
-void control_init(control_t *c)
+void control_init(control_state_t *c)
 {
     c->tps1_avg = 0.0f;
     c->tps2_avg = 0.0f;
@@ -17,13 +19,14 @@ static float calibrate(float v, float v0, float v100)
 
 static float iir(float *avg, float x)
 {
+    // NOTE: this implicity depends on sample rate (intentional?)
     *avg = (*avg == 0.0f) ? x : *avg * TPS_IIR_RATIO + x * (1.0f - TPS_IIR_RATIO);
     return *avg;
 }
 
-control_pedals_t control_pedals(control_t *c, float tps1_v, float tps2_v)
+control_throttle_t control_throttle(control_state_t *c, float tps1_v, float tps2_v)
 {
-    control_pedals_t p;
+    control_throttle_t p;
 
     p.tps1 = iir(&c->tps1_avg, calibrate(tps1_v, TPS1_0PER, TPS1_100PER));
     p.tps2 = iir(&c->tps2_avg, calibrate(tps2_v, TPS2_0PER, TPS2_100PER));
@@ -33,6 +36,18 @@ control_pedals_t control_pedals(control_t *c, float tps1_v, float tps2_v)
     p.tps2_oor = tps2_v < TPS2_FAULT_LOW || tps2_v > TPS2_FAULT_HIGH;
     p.tps_disagree = fabsf(p.tps1 - p.tps2) > APPS_TRIP_PERCENT;
     return p;
+}
+
+control_brakes_t control_brakes(float bps) {
+    control_brakes_t b;
+
+    b.bps = bps;
+
+    /* A shorted sensor must not count as braking for the RTD interlock */
+    b.bps_oor = control_bps_oor(bps);
+    b.brake_pressed = bps > BPS_SETPOINT_V && !b.bps_oor;
+
+    return b;
 }
 
 uint8_t control_bps_oor(float bps_v)
@@ -45,7 +60,7 @@ float control_bps_psi(float bps_v)
     return calibrate(bps_v, BPS_0PSI_V, BPS_FULL_V) * BPS_FULL_PSI;
 }
 
-uint8_t control_bse(control_t *c, uint8_t brake, float tps)
+uint8_t control_bse(control_state_t *c, uint8_t brake, float tps)
 {
     if (!c->bse) {
         c->bse = brake && tps >= BSE_TRIP_TPS;
@@ -55,7 +70,7 @@ uint8_t control_bse(control_t *c, uint8_t brake, float tps)
     return c->bse;
 }
 
-uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms)
+uint8_t control_fault_debounce(control_state_t *c, uint8_t fault, uint32_t dt_ms)
 {
     /* Checked before counting this step, so trip and clear both lag one step */
     const uint8_t tripped = c->fault_ms > DISABLE_DEBOUNCE_MS;
@@ -66,6 +81,15 @@ uint8_t control_fault_debounce(control_t *c, uint8_t fault, uint32_t dt_ms)
         c->fault_ms += dt_ms;
     }
     return tripped;
+}
+
+uint8_t control_any_faults(const control_inputs_t* controls, uint8_t bse_error) {
+    return 
+        controls->throttle.tps1_oor || 
+        controls->throttle.tps2_oor|| 
+        controls->throttle.tps_disagree || 
+        controls->brakes.bps_oor ||
+        bse_error;
 }
 
 float control_torque_map(float tps)
@@ -105,20 +129,26 @@ void control_pack_inverter(uint8_t *d, int32_t torque, uint8_t lockout, uint8_t 
     d[7] = 0x00;
 }
 
-void control_pack_debug(uint8_t *d, const control_status_t *s)
-{
-    const control_pedals_t *p = &s->pedals;
-
-    d[0] = s->rtd_timeout;
-    d[1] = (s->bps_adc >> 4) & 0xFF;
-    d[2] = (s->tps1_adc >> 4) & 0xFF;
-    d[3] = (s->tps2_adc >> 4) & 0xFF;
-    d[4] = (uint8_t)((s->inverter_lockout << 7) | (s->inverter_enabled << 6) |
-                     (p->tps_disagree << 5) | (p->tps2_oor << 4) | (p->tps1_oor << 3) |
-                     (s->bse << 2) | (s->ready_to_drive << 1) | s->disable);
-    d[5] = (int)(p->tps1 * 100) & 0xFF;
-    d[6] = (int)(p->tps2 * 100) & 0xFF;
-    d[7] = (int)(p->tps * 100) & 0xFF;
+void control_pack_debug(
+    uint8_t *buf, 
+    const control_inputs_t *controls, 
+    uint8_t rtd_timeout, 
+    bool inverter_lockout, 
+    bool inverter_enabled,
+    bool bse_error,
+    bool ready_to_drive,
+    bool should_disable_inverter
+) {
+    buf[0] = rtd_timeout;
+    buf[1] = (controls->adcs.bps_adc >> 4) & 0xFF;
+    buf[2] = (controls->adcs.tps1_adc >> 4) & 0xFF;
+    buf[3] = (controls->adcs.tps2_adc >> 4) & 0xFF;
+    buf[4] = (uint8_t)((inverter_lockout << 7) | (inverter_enabled << 6) |
+                     (controls->throttle.tps_disagree << 5) | (controls->throttle.tps2_oor << 4) | (controls->throttle.tps1_oor << 3) |
+                     (bse_error << 2) | (ready_to_drive << 1) | should_disable_inverter);
+    buf[5] = (int)(controls->throttle.tps1 * 100) & 0xFF;
+    buf[6] = (int)(controls->throttle.tps2 * 100) & 0xFF;
+    buf[7] = (int)(controls->throttle.tps * 100) & 0xFF;
 }
 
 void control_pack_bps(uint8_t *d, float psi, uint16_t adc, uint8_t pressed, uint8_t oor)
@@ -154,4 +184,25 @@ void control_pack_limits(uint8_t *d, int32_t drive_x10, int32_t regen_x10, const
                      ((lim->why & BMS_LIMITS_WHY_VERSION) ? CONTROL_LIMITS_VERSION : 0) |
                      ((lim->why & BMS_LIMITS_WHY_COUNTER) ? CONTROL_LIMITS_COUNTER : 0));
     d[7] = 0x00;
+}
+
+control_inputs_t control_read_inputs(control_state_t* self) {
+    control_inputs_t controls;
+
+    adc_update();
+    controls.adcs.tps1_adc = adc_tps1();
+    controls.adcs.tps2_adc = adc_tps2();
+    controls.adcs.bps_adc = adc_bps();
+
+    controls.throttle = control_throttle(
+        self,
+        (float)(controls.adcs.tps1_adc * ADC_TPS_V_PER_COUNT),
+        (float)(controls.adcs.tps2_adc * ADC_TPS_V_PER_COUNT)
+    );
+
+    controls.brakes = control_brakes(
+        (float)(controls.adcs.bps_adc * ADC_BPS_V_PER_COUNT)
+    );
+
+    return controls;
 }

@@ -16,6 +16,7 @@
 
 /* Regen torque at REGEN_RPM_MAX (Nm) */
 #define REGEN_PEAK_NM 100.0f
+#define REGEN_PEAK_NM_X10 (REGEN_PEAK_NM*10)
 
 /* Slew below BAND (0.1 Nm), rates in 0.1 Nm/ms */
 #define REGEN_SLEW_BAND 100
@@ -31,16 +32,19 @@ typedef struct {
     int32_t torque;
     uint8_t cut;
     uint8_t limits_live;
-} regen_debug_t;
+} regen_state_t;
 
-void regen_init(void);
+void regen_init(regen_state_t* self);
 
 /* Returns commanded torque (0.1 Nm). Regen torque is capped at lim->cpl_w over the
    motor speed (efficiency 1), and is 0 when the limits are not live. */
-int32_t regen_update(int32_t drive_torque, uint32_t motor_speed_rpm, float tps,
+int32_t regen_update(regen_state_t* self, int32_t drive_torque, uint32_t motor_speed_rpm, float tps,
                      const bms_limits_t *lim, uint8_t cut, uint32_t dt_ms);
 
-const regen_debug_t *regen_get_debug(void);
-void regen_pack_debug(uint8_t *d);
+void regen_pack_debug(const regen_state_t* self, uint8_t *d);
+
+float regen_get_max_nm(const regen_state_t* self);
+bool regen_get_limits_live(const regen_state_t* self);
+bool regen_get_cut(const regen_state_t* self);
 
 #endif /* REGEN_H */
