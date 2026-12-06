@@ -20,11 +20,11 @@
 #define TPS2_100PER 1.72f
 
 /* APPS out-of-range thresholds (V) */
-#define TPS1_FAULT_LOW  1.294f
-#define TPS1_FAULT_HIGH 2.32f
+#define TPS1_FAULT_LOW  1.29f
+#define TPS1_FAULT_HIGH 2.33f
 
-#define TPS2_FAULT_LOW  0.737f
-#define TPS2_FAULT_HIGH 1.72f
+#define TPS2_FAULT_LOW  0.730f
+#define TPS2_FAULT_HIGH 1.73f
 
 /* Max APPS disagreement (FSAE T.4.2.4) */
 #define APPS_TRIP_PERCENT 0.10f
