@@ -1,8 +1,8 @@
 #pragma once
-#include "soft_timer.h"
 #include <cstdint>
 
 extern "C" {
+#include "soft_timer.h"
 #include "config.h"
 #include "can_tx.h"
 #include "rtd.h"
