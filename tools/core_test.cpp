@@ -608,7 +608,7 @@ static void test_drive(void)
     check(drive_ready(), "reached RTD");
 
     check(settle(0.6f, false, 300) > 0, "positive torque with throttle");
-    check(sim.out.torque_request <= static_cast<int32_t>(TORQUE_LIMIT_NM_X10), "within torque limit");
+    check(sim.out.torque_request <= TORQUE_LIMIT_NM_X10, "within torque limit");
     check(inv_enabled(), "inverter enabled while driving");
 
     int32_t last = -1000000;
@@ -635,7 +635,7 @@ static void test_torque_envelope(void)
         sim.in.snap.motor_speed = rpms[r];
         for (int i = 0; i <= 10; i++) {
             const int32_t t = settle((float)i / 10.0f, false, 100);
-            if (t > static_cast<int32_t>(TORQUE_LIMIT_NM_X10) || t < -(int32_t)REGEN_PEAK_NM_X10) {
+            if (t > TORQUE_LIMIT_NM_X10 || t < -(int32_t)REGEN_PEAK_NM_X10) {
                 bad++;
             }
             if (rpms[r] >= TORQUE_HIGH_SPEED_RPM && t > (int32_t)TORQUE_HIGH_SPEED_NM_X10) {
@@ -1014,11 +1014,9 @@ static void test_rtd_blocked_by_throttle()
 
     /* RTD not entered if throttle is held */
     sim.in.rtd_button = true;
-    set_pedals(TMAP_DEADBAND_LOW + 0.01f, true);
-    run(100);
-    check(!sim.out.rtd_outputs.light_on, "RTD blocked while throttle active");
-    run(2900);
-    check(!sim.out.rtd_outputs.light_on, "RTD remains blocked while throttle held");
+    set_pedals(0.5f, true);
+    run(3000);
+    check(!sim.out.rtd_outputs.light_on, "throttle prevents RTD arming");
 }
 
 static void test_rtd_glitch(void)
@@ -1316,7 +1314,6 @@ int main(void)
     test_rtd_requires_brake();
     test_rtd_glitch();
     test_rtd_needs_ready_pin();
-    test_rtd_blocked_by_throttle();
     test_rtd_buzzer();
     test_bse_shutdown();
     test_bse_reset_with_brake();

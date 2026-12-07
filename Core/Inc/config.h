@@ -13,18 +13,18 @@
 #define ADC_BPS_V_PER_COUNT (ADC_BPS_VREF_V / ADC_FULL_SCALE_COUNTS)
 
 /* APPS calibration (V at ADC pin) */
-#define TPS1_0PER   1.39f
-#define TPS1_100PER 2.40f
+#define TPS1_0PER   1.294f
+#define TPS1_100PER 2.32f
 
-#define TPS2_0PER   0.62f
-#define TPS2_100PER 1.64f
+#define TPS2_0PER   0.737f
+#define TPS2_100PER 1.72f
 
 /* APPS out-of-range thresholds (V) */
-#define TPS1_FAULT_LOW  0.2f
-#define TPS1_FAULT_HIGH 2.8f
+#define TPS1_FAULT_LOW  1.29f
+#define TPS1_FAULT_HIGH 2.33f
 
-#define TPS2_FAULT_LOW  0.2f
-#define TPS2_FAULT_HIGH 2.8f
+#define TPS2_FAULT_LOW  0.730f
+#define TPS2_FAULT_HIGH 1.73f
 
 /* Max APPS disagreement (FSAE T.4.2.4) */
 #define APPS_TRIP_PERCENT 0.10f

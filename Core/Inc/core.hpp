@@ -2,6 +2,7 @@
 #include <cstdint>
 
 extern "C" {
+#include "soft_timer.h"
 #include "config.h"
 #include "can_tx.h"
 #include "rtd.h"
@@ -9,7 +10,6 @@ extern "C" {
 #include "bms_limits.h"
 #include "control.h"
 #include "version.h"
-#include "soft_timer.h"
 }
 
 struct timed_event_t {

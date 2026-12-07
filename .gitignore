@@ -39,4 +39,3 @@
 .clangd
 compile_commands.json
 generate_compile_commands.sh
-build_headless.sh
