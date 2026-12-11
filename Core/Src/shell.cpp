@@ -48,7 +48,7 @@ void HAL_TIM_PeriodElapsedCallback_Impl(TIM_HandleTypeDef *htim) {
 	if (htim->Instance == TIM2) {
 		isr_state.control_ticks = isr_state.control_ticks + 1;
 	} else if (htim->Instance == TIM3) {
-		isr_state.print_ticks += 1;
+		isr_state.print_ticks = isr_state.print_ticks + 1;
 	}
 }
 
